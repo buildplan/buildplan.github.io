@@ -3,10 +3,12 @@ layout: default
 title: du_setup
 nav_order: 3
 parent: Home
-last_modified_date: 2025-08-29T18:30:00+01:00
+last_modified_date: 2026-11-29T13:00:00+00:00
 ---
 
 # Debian & Ubuntu Server Setup & Hardening Script
+
+**Repository:** [buildplan/du_setup](https://github.com/buildplan/du_setup) | **Releases:** [Latest Release](https://github.com/buildplan/du_setup/releases/latest) | **Checksum:** [`du_setup.sh.sha256`](https://github.com/buildplan/du_setup/blob/main/du_setup.sh.sha256)
 
 ---
 
@@ -14,42 +16,44 @@ last_modified_date: 2025-08-29T18:30:00+01:00
 
 1. [Overview & Goals](#overview--goals)
 2. [Compatibility & Requirements](#compatibility--requirements)
-3. [Feature summary](#feature-summary)
+3. [Feature Summary](#feature-summary)
 4. [Installation & Usage](#installation--usage)
-5. [Detailed Features & Walkthrough](#detailed-feature-explanations)
-   - [Feature Explanations](#detailed-feature-explanations)
-   - [Example Walkthrough](#detailed-feature-walkthrough)
-6. [Security Features](#security-features)
-7. [Logging & Backup System](#logging--backup-system)
-8. [Post-Installation Verification](#post-installation-verification)
-9. [Advanced Configuration](#advanced-configuration)
-10. [Troubleshooting Guide](#troubleshooting-guide)
-11. [Best Practices](#best-practices)
-12. [FAQ](#faq)
-13. [Additional Resources](#additional-resources)
+5. [Unattended Automation (Config and Quiet Mode)](#unattended-automation-config-and-quiet-mode)
+6. [Detailed Feature Explanations](#detailed-feature-explanations)
+7. [End-to-End Interactive Walkthrough](#end-to-end-interactive-walkthrough)
+8. [Security Architecture & Defense in Depth](#security-architecture--defense-in-depth)
+9. [Logging, Reports & Backups](#logging-reports--backups)
+10. [Post-Installation Verification](#post-installation-verification)
+11. [Advanced Configuration](#advanced-configuration)
+12. [Troubleshooting Guide](#troubleshooting-guide)
+13. [Best Practices](#best-practices)
+14. [FAQ](#faq)
+15. [Additional Resources](#additional-resources)
 
 ---
 
 ## Overview & Goals
 
-The du_setup script automates secure initialization and hardening of fresh Debian and Ubuntu servers, emphasizing idempotence, safety-first changes, and audit-ready logging to produce a production-grade baseline quickly and consistently.
-It creates a secure admin account, hardens SSH, enables a restrictive firewall, configures Fail2Ban, time sync, optional kernel hardening, and installs optional components like Docker, Tailscale, and a fully featured backup system with repeatable validations.
-Interactive and automation-friendly modes are provided, with a self-update mechanism, rollbacks on SSH connectivity issues, and comprehensive reporting, suitable for both manual and CI-driven workflows.
+`du_setup.sh` automates the initial provisioning and security hardening of fresh Debian and Ubuntu servers. It is built around **idempotence**, **lockout prevention**, and **audit-ready logging**, taking a clean VPS, VM, or bare-metal host to a hardened production baseline in minutes.
+
+It handles non-root admin user provisioning, SSH hardening (with optional TOTP 2FA and automatic rollback), UFW firewalling (including optional Docker `DOCKER-USER` protection), selectable intrusion prevention (**Fail2Ban** with native `nftables` or **CrowdSec**), encrypted DNS-over-TLS (`systemd-resolved`), kernel hardening (`sysctl`), NTP time synchronization (`chrony`), optional **Docker Engine** (+ `skopeo` & `dtop`), **Tailscale** and/or **NetBird** mesh VPNs, automated **rsync-over-SSH** backups, swap tuning, **Lynis** / **debsecan** auditing, and cloud provider package/user cleanup.
+
+It runs interactively by default and also supports safe, repeatable unattended provisioning via `--config <file>` + `--quiet` using the repository's [`du_setup.env.example`](https://github.com/buildplan/du_setup/blob/main/du_setup.env.example) template.
 
 ### Core Principles
 
-- **Idempotent**: Multiple executions won't cause negative effects - the script intelligently detects existing configurations
-- **Safety First**: All critical configuration files are backed up before modification with timestamped backups
-- **Production Ready**: Designed for real-world deployment scenarios with extensive testing across cloud providers
-- **Interactive & Automated**: Operates interactively by default with `--quiet` mode for automation scenarios
+- **Idempotent**: Re-running the script safely detects existing users, keys, firewall rules, `sysctl` configs, and services without clobbering working setups.
+- **Lockout-Resistant**: Pre-flight validation in `--quiet` mode, OpenSSH `StrictModes` + `sshd -T -C` verification, mandatory interactive SSH test gates, and automatic SSH/2FA rollback routines prevent accidental lockouts.
+- **Safety First**: Critical configuration files (and a copy of the script itself) are backed up to `/root/setup_harden_backup_<timestamp>/` before modification.
+- **Minimal-Server Ready**: Automatically normalizes root `PATH` (`/usr/local/sbin`, `/usr/sbin`, `/sbin`) at startup and installs core missing dependencies (`curl`, `ca-certificates`, `sudo`, `gpg`, `passwd`, `adduser`, `iproute2`, `procps`) before running checks.
+- **Interactive & Automation-Friendly**: Guided prompts for interactive builds, or deterministic config-driven automation via `--config` + `--quiet`.
 
 ### Key Benefits
 
-- **Time Savings**: Reduces server setup time from hours to minutes
-- **Consistency**: Ensures standardized security configurations across multiple servers
-- **Security**: Implements industry-standard hardening practices
-- **Flexibility**: Modular design allows selective feature implementation
-- **Reliability**: Extensive error handling and rollback mechanisms
+- **Time Savings**: Reduces full server hardening from hours of manual work to a single repeatable run.
+- **Consistency**: Standardizes SSH, firewall, IDS, DNS, kernel, and container security across fleets using reusable `DU_*` environment files.
+- **Defense in Depth**: Combines network rate limiting, native `nftables` or collaborative CrowdSec blocking, key-only SSH (with optional 2FA), encrypted DNS, and Docker firewall guards.
+- **Auditability**: Produces a complete execution log, a structured post-install summary report, and timestamped pre-change backups.
 
 ---
 
@@ -60,67 +64,91 @@ Interactive and automation-friendly modes are provided, with a self-update mecha
 | OS | Version | Status | Notes |
 | :-- | :-- | :-- | :-- |
 | Debian | 12 (Bookworm) | ✅ Full support | Extensively tested |
-| Debian | 13 (Trixie) | ✅ Full support  | Confirmed in script v0.64 |
+| Debian | 13 (Trixie) | ✅ Full support | Tested including `/tmp` tmpfs awareness |
 | Ubuntu LTS | 20.04 (Focal) | ✅ Full support | Long-term support |
 | Ubuntu LTS | 22.04 (Jammy) | ✅ Full support | Long-term support |
-| Ubuntu LTS | 24.04 (Noble) | ✅ Full support | Latest LTS |
-| Ubuntu | 24.10, 25.04 | ⚠️ Experimental | Not LTS |
+| Ubuntu LTS | 24.04 (Noble) | ✅ Full support | Full `ssh.socket` override support |
+| Ubuntu LTS | 26.04 (Resolute) | ✅ Full support | Verified end-to-end on cloud VPS |
+| Ubuntu | 26.10 | ✅ Full support | OpenSSH 10.4+ case-insensitive `sshd -T` compatibility |
+| Ubuntu | 24.10, 25.04, 25.10 | ⚠️ Experimental | Non-LTS interim releases |
 
-### Cloud Provider Testing
+Other Debian/Ubuntu versions trigger a warning with an interactive confirmation prompt before continuing.
 
-The script has been extensively tested on:
-- **DigitalOcean** - Droplets
-- **Oracle Cloud** - Compute Instances
-- **Hetzner** - VPS & Dedicated Servers
-- **OVH Cloud** - VPS
-- **Netcup** - VPS
-- **Local VMs** - VMware, VirtualBox, KVM
+### Cloud Provider & Environment Support
+
+The script automatically detects its execution environment (`commercial-cloud`, `bare-metal`, `personal-vm`, `uncertain-kvm`, `uncertain-xen`, or container) and adjusts SSH connection hints, swap handling, and provider cleanup recommendations accordingly.
+
+Extensively tested on:
+
+- **Hetzner** — Cloud VPS & Dedicated Servers (plus Storage Box for backups)
+- **Vultr** — Cloud VPS
+- **DigitalOcean** — Droplets
+- **Oracle Cloud** — Compute Instances
+- **OVH Cloud** — VPS
+- **Netcup** — VPS
+- **Local & Private Hypervisors** — Proxmox/KVM, VMware, VirtualBox
+
+> **Minimal Server & Container Notes:**
+>
+> - **Minimal Debian/Ubuntu images** (netinst, slim VPS templates, or root shells opened with plain `su`) are supported out of the box: `du_setup.sh` normalizes `PATH` to include `/usr/local/sbin`, `/usr/sbin`, and `/sbin` and installs missing core tools automatically.
+> - **Containers** (Docker, LXC, Kubernetes pods detected via `/proc/1/cgroup`) automatically skip swap file creation.
 
 ### System Requirements
 
 | Requirement | Specification | Notes |
-|---|---|---|
-| **Privileges** | Root or `sudo` access | Script must run as root |
-| **Internet** | Stable connection | For package downloads |
-| **Disk Space** | Minimum 2GB free | For swap, backups, and packages |
-| **Memory** | 512MB+ RAM | More recommended for Docker |
-| **Architecture** | x86_64 (amd64) | Primary target architecture |
+| :-- | :-- | :-- |
+| **Privileges** | Root or `sudo` access | Must run as `EUID 0` (`sudo -i`, `su -`, or `sudo -E ./du_setup.sh`) |
+| **Internet** | Stable IPv4 and/or IPv6 connectivity | Supports IPv6-only servers; required for APT and optional repos |
+| **Disk Space** | Minimum 2 GB free | More recommended for swap files, Docker images, and logs |
+| **Memory** | 512 MB+ RAM | 2 GB+ recommended when running Docker or CrowdSec |
+| **Architecture** | `x86_64` (`amd64`) primary | Most components also work on `arm64`, subject to upstream package availability |
 
 ### Prerequisites for Optional Features
 
 | Feature | Requirement |
-|---|---|
-| **Remote Backups** | SSH-accessible server with credentials |
-| **Tailscale** | Pre-auth key from Tailscale admin console |
-| **Docker** | 2GB+ RAM recommended |
-| **Swap Configuration** | Available disk space for swap file |
+| :-- | :-- |
+| **Unattended Mode (`--quiet`)** | `DU_USERNAME` + `DU_SSH_PUBLIC_KEY` (via `--config <file>` or env vars), unless the existing user already has a valid `authorized_keys` file |
+| **SSH 2FA (TOTP)** | Authenticator app (Google Authenticator, Aegis, Authy, 1Password, etc.); interactive mode only |
+| **CrowdSec** | Optional CrowdSec Console enrollment key if linking to the web console |
+| **Docker Engine** | 2 GB+ RAM recommended |
+| **Tailscale** | Pre-auth key (`tskey-auth-...`) from [Tailscale Admin](https://login.tailscale.com/admin) or a self-hosted Headscale URL + key |
+| **NetBird** | Setup key from [NetBird](https://app.netbird.io/setup-keys) or a self-hosted management URL + key |
+| **Remote Backups** | SSH-accessible destination (e.g., Hetzner Storage Box on port `23` or any rsync-over-SSH host); interactive mode only |
+| **Swap Configuration** | Non-container host with sufficient free disk space |
 
 ---
 
-## Feature summary
+## Feature Summary
 
-### Essential security components
+### Core Provisioning & Hardening Components
 
-| Component | Description | Application |
+| Component | Description | Mode Behavior |
 | :-- | :-- | :-- |
-| System checks | Validation of privileges, OS version, filesystem, SSH presence, connectivity | Always applied |
-| User management | Creates secure sudo user with key auth, password optional | Always applied |
-| SSH hardening | Non-root login, key-only auth, custom port, banner, rollback on failure | Always applied |
-| UFW firewall | Default deny incoming, allow outgoing, audited rules | Always applied |
-| Fail2Ban | SSH and UFW log-based intrusion prevention | Always applied |
-| Time sync | Chrony NTP installation and verification | Always applied |
+| **PATH & Dependency Bootstrap** | Normalizes system `PATH` (`/usr/sbin`, `/sbin`) and installs missing core tools (`curl`, `ca-certificates`, `sudo`, `gpg`, `passwd`, `adduser`, `iproute2`, `procps`) | Always applied |
+| **System & Environment Checks** | Verifies root privileges, OS support, SSH unit type, IPv4/IPv6 connectivity, `/var/log` and `/etc/shadow` permissions, virtualization/cloud provider, and script updates | Always applied |
+| **Package Baseline** | Updates/upgrades packages and installs core admin/security utilities (`ufw`, `unattended-upgrades`, `chrony`, `rsync`, `openssh-server`, `netcat-openbsd`, `htop`, `ncdu`, `jq`, `git`, etc.) | Always applied |
+| **User & Sudo Management** | Creates or reuses a non-root login user, enforces SSH key validation & `StrictModes`, configures sudo password policy (explicit, auto-generated 24-char password, or opt-in `NOPASSWD`), and adds user to `sudo` | Always applied |
+| **System Configuration** | Sets timezone, static & pretty hostname, `/etc/hosts` (plus `cloud-init` override/template patching), and optional interactive locale setup | Always applied (locales interactive) |
+| **UFW Firewall** | Default deny incoming / allow outgoing, rate-limited SSH (`ufw limit`), automatic IPv6 enablement, optional HTTP/HTTPS/Tailscale/custom ports, safe port-transition rules | Always applied |
+| **SSH Hardening** | Low-lexical drop-in (`/etc/ssh/sshd_config.d/10-hardening.conf`), systemd socket/service port overrides, root & password login disabled, `sshd -T -C` effective config verification, rollback on failure | Always applied |
+| **Time Sync (`chrony`)** | Enables and verifies `chrony` NTP synchronization | Always applied |
 
-### Optional enhancements
+### Optional & Selectable Enhancements
 
-| Component | Description | Benefit |
+| Component | Description | Available in `--quiet`? |
 | :-- | :-- | :-- |
-| Automatic security updates | unattended-upgrades, conservative policies | Continuous patching |
-| Kernel hardening | sysctl parameters for network and process security | Attack resistance |
-| Docker & Compose | Runtime and Compose plugin, group membership, hello-world test | Containerization |
-| Tailscale VPN | Official installation, keys, exit node, SSH, custom servers | Zero-trust overlay |
-| Automated backups | rsync-over-SSH with locking, logs, notifications, cron | Data protection |
-| Swap file | Creation, tuning, fstab integration | Stability under pressure |
-| Security auditing | Lynis and debsecan (Debian) with reports | Visibility & compliance |
+| **Custom `.bashrc`** | Feature-rich bash environment with Git prompt, `sysinfo`, `netsum`, Docker helpers, `nano` default editor, and `bashhelp` | Yes (`DU_INSTALL_CUSTOM_BASHRC`) |
+| **IDS: Fail2Ban or CrowdSec** | Choose **Fail2Ban** (native `nftables-allports`, `systemd` backend, IP whitelisting, optional `ufw-probes`) or **CrowdSec** (agent + firewall bouncer + hub collections + console enrollment), or skip | Yes (`DU_IDS`, defaults to `fail2ban`) |
+| **SSH 2FA (TOTP)** | Google Authenticator PAM + terminal QR code + emergency scratch codes + `95-2fa-<user>.conf` with verification gate and rollback | Interactive only (skipped in `--quiet`) |
+| **Automatic Security Updates** | Non-interactive `unattended-upgrades` setup via `debconf` | Yes (`DU_ENABLE_AUTO_UPDATES`) |
+| **Encrypted DNS (DoT)** | `systemd-resolved` with Quad9 primary + Cloudflare fallback (IPv4/IPv6), `DNSOverTLS=opportunistic`, `Domains=~.`, mDNS/LLMNR disabled | Yes (`DU_ENABLE_SECURE_DNS`) |
+| **Kernel Hardening (`sysctl`)** | `/etc/sysctl.d/99-du-hardening.conf` (rp_filter, SYN cookies, redirects, martians, ASLR, `kptr_restrict`, `yama.ptrace_scope`, link protections, Docker IPv6 SLAAC `accept_ra=2`) | Yes (`DU_ENABLE_KERNEL_HARDENING`) |
+| **Docker + UFW Guard + `dtop`** | Official Docker Engine, Compose plugin, `skopeo`, hardened `/etc/docker/daemon.json`, optional `DOCKER-USER` UFW chain rules, and optional `dtop` TUI | Yes (`DU_INSTALL_DOCKER`, `DU_DOCKER_UFW_HARDEN`, `DU_INSTALL_DTOP`) |
+| **Mesh VPN (Tailscale / NetBird)** | Install and connect **Tailscale** (standard or Headscale), **NetBird** (cloud or self-hosted), **Both**, or skip | Yes (`DU_VPN` + provider vars) |
+| **Automated Remote Backups** | Root Ed25519 key, `/root/run_backup.sh` (`flock`, 10 MB log rotation, `ntfy`/Discord alerts), `/root/rsync_exclude.txt`, test backup, and cron job | Interactive only (skipped in `--quiet`) |
+| **Swap File & Tuning** | Detects partitions vs files, creates/resizes `/swapfile` (`fallocate` with `dd` fallback), persists in `/etc/fstab`, tunes `vm.swappiness` and `vm.vfs_cache_pressure` | Yes (`DU_CONFIGURE_SWAP`, `DU_SWAP_SIZE`, etc.) |
+| **Security Auditing** | **Lynis** quick audit (hardening index + top suggestions) and optional **debsecan** CVE scan (Debian only) | Yes (`DU_RUN_SECURITY_AUDIT`, `DU_RUN_DEBSECAN`) |
+| **Provider Package Cleanup** | Audits/disables `cloud-init`, reviews provider agents, default users, and `/root/.ssh/authorized_keys` (supports `--cleanup-preview`, `--cleanup-only`, `--skip-cleanup`) | Interactive only (skipped in `--quiet`) |
 
 ---
 
@@ -131,104 +159,396 @@ The script has been extensively tested on:
 ```bash
 # Download the script
 wget https://raw.githubusercontent.com/buildplan/du_setup/refs/heads/main/du_setup.sh
-
-# Make executable
 chmod +x du_setup.sh
+
+# Optional: download the example config template for unattended (--quiet) or pre-filled runs
+wget https://raw.githubusercontent.com/buildplan/du_setup/refs/heads/main/du_setup.env.example
 ```
 
 ### 2. Verify Script Integrity (Highly Recommended)
 
-Security is paramount when executing scripts with root privileges. Always verify the script's integrity:
+Always verify the script's SHA256 checksum against the matching `du_setup.sh.sha256` file from the repository before executing it as root.
 
-#### Option Automatic Verification
+#### Option A: Automatic Verification (Latest `main`)
+
 ```bash
-# Download official checksum
+# Download the official checksum file matching the latest script
 wget https://raw.githubusercontent.com/buildplan/du_setup/refs/heads/main/du_setup.sh.sha256
 
-# Verify (should output: du_setup.sh: OK)
+# Verify (expected output: du_setup.sh: OK)
 sha256sum -c du_setup.sh.sha256
 ```
 
-#### Option B: Manual Verification
-```bash
-# Generate hash
-sha256sum du_setup.sh
+#### Option B: Download & Verify a Specific Release Tag
 
-# Compare with official hash
-echo "f72d91643b28939e29b9ffb3b3022dafc8516590cd95286de280a8c9468a1203 du_setup.sh" | sha256sum --check -
+To pin a specific version (check [Releases](https://github.com/buildplan/du_setup/releases) for available tags), download both the script and its matching checksum from that tag:
+
+```bash
+# Set TAG to any release tag (e.g., vX.Y.Z)
+TAG="<release-tag>"
+
+wget "https://raw.githubusercontent.com/buildplan/du_setup/refs/tags/${TAG}/du_setup.sh"
+wget "https://raw.githubusercontent.com/buildplan/du_setup/refs/tags/${TAG}/du_setup.sh.sha256"
+sha256sum -c du_setup.sh.sha256
+chmod +x du_setup.sh
 ```
 
-### 3. Execution Methods
+#### Option C: Manual Comparison
 
-#### Interactive Mode (Recommended)
 ```bash
-# Switch to root (recommended)
-sudo su
+# Print your local hash and compare it against the official du_setup.sh.sha256 on GitHub
+sha256sum du_setup.sh
+curl -fsSL https://raw.githubusercontent.com/buildplan/du_setup/refs/heads/main/du_setup.sh.sha256
+```
+
+### 3. CLI Options & Operational Modes
+
+| Flag | Description |
+| :-- | :-- |
+| `--config <file>` / `--config=<file>` | Load `DU_*` automation/pre-fill variables safely from an environment file (no `eval`/`source`). |
+| `--quiet` | Suppress interactive prompts and execute unattended using `--config` / exported `DU_*` variables and safe defaults. Requires valid `DU_USERNAME` + SSH key(s). |
+| `--cleanup-preview` | Run only environment detection and provider cleanup in **dry-run preview mode** (makes no system changes). |
+| `--cleanup-only` | Run only the interactive provider package/user cleanup workflow (useful on existing servers or after rebooting out of a default `SUDO_USER` session). |
+| `--skip-cleanup` | Run the full provisioning setup while skipping the provider cleanup stage at the end. |
+| `-h`, `--help` | Display usage, flags, and examples, then exit. |
+
+### 4. Execution Methods
+
+#### Interactive Mode (Recommended for First-Time Builds)
+
+```bash
+# Switch to root with a full login PATH (recommended)
+sudo -i
 ./du_setup.sh
 
-# Or run with sudo -E (preserves environment variables)
+# Or run directly via sudo -E (preserves exported DU_* env vars)
 sudo -E ./du_setup.sh
 ```
 
-#### Automated Mode
+> **Minimal Server Note:** Even if you switched to root using plain `su` (without `-`) on a minimal Debian server where `/usr/sbin` is omitted from `PATH`, `du_setup.sh` automatically restores `/usr/local/sbin`, `/usr/sbin`, and `/sbin` at startup. Using `sudo -i` or `su -` is still recommended so manual follow-up commands also have the full root `PATH`.
+
+#### Pre-Filled Interactive Mode (Config + Prompts)
+
+Supply `--config` **without** `--quiet` to pre-fill values you care about while still interacting with any unset prompts (such as 2FA, backups, or provider cleanup):
+
 ```bash
-# Quiet mode for automation
-sudo -E ./du_setup.sh --quiet
+sudo -E ./du_setup.sh --config ./du_setup.env
 ```
 
-### 4. Execution Flow
+#### Unattended / Automated Mode (`--config` + `--quiet`)
 
-The script follows this general flow:
-1. **System Checks** - Validates environment and prerequisites
-2. **Configuration Collection** - Interactive prompts for customization
-3. **Package Installation** - Updates system and installs required packages
-4. **Security Configuration** - Applies hardening measures
-5. **Optional Components** - Docker, Tailscale, backups, etc.
-6. **Final Verification** - Tests configuration and generates report
+```bash
+cp du_setup.env.example du_setup.env
+chmod 600 du_setup.env
+nano du_setup.env   # Set DU_USERNAME, DU_SSH_PUBLIC_KEY, and desired options
 
+sudo -E ./du_setup.sh --config ./du_setup.env --quiet
+```
+
+See [Unattended Automation (Config and Quiet Mode)](#unattended-automation-config-and-quiet-mode) below for the full pre-flight rules and variable reference.
+
+#### Provider Cleanup Operational Modes
+
+```bash
+# Preview which provider packages, services, users, and root SSH keys would be flagged
+sudo -E ./du_setup.sh --cleanup-preview
+
+# Run only provider cleanup on an already-provisioned server
+sudo -E ./du_setup.sh --cleanup-only
+
+# Run full setup but skip provider cleanup
+sudo -E ./du_setup.sh --skip-cleanup
+```
+
+### 5. Execution Flow
+
+1. **Startup & Pre-Flight** — `ensure_system_path`, CLI arg & `--config` parsing, root check, temp dir & log init, and (in `--quiet` mode) strict `validate_quiet_mode_config` before any mutating command runs.
+2. **Dependency, System & Update Checks** — `check_dependencies` → `check_system` → `run_update_check` → `detect_environment`.
+3. **Configuration & Packages** — `collect_config` (user, hostname, SSH port, IPv4/IPv6 detection) → `install_packages` (APT upgrade + essential package baseline).
+4. **User & System Base** — `setup_user` (account, password/sudo policy, SSH keys, optional custom `.bashrc`, `sudo` group) → `configure_system` (timezone, optional locales, hostname, `/etc/hosts` & `cloud-init` templates).
+5. **Network & Access Hardening** — `configure_firewall` (UFW) → IDS selection (**Fail2Ban** / **CrowdSec** / Skip) → `configure_ssh` (`10-hardening.conf` + verification + rollback) → `configure_2fa` (interactive).
+6. **OS Hardening & Services** — `configure_auto_updates` → `configure_time_sync` (`chrony`) → `configure_secure_dns` (DoT) → `configure_kernel_hardening` (`sysctl`).
+7. **Optional Platform & Operations** — `install_docker` (+ `DOCKER-USER` UFW guard + `dtop`) → `configure_mesh_vpn` (Tailscale / NetBird / Both) → `setup_backup` → `configure_swap` → `configure_security_audit` (Lynis / debsecan).
+8. **Cleanup & Reporting** — `cleanup_provider_packages` (unless `--skip-cleanup` or `--quiet`) → `final_cleanup` (`dist-upgrade`, `autoremove`, `autoclean`, `daemon-reload`) → `generate_summary` (report file + reboot prompt/auto-reboot).
 
 ---
 
+## Unattended Automation (Config and Quiet Mode)
 
-## Detailed feature explanations
+`--quiet` mode is designed to be **fail-closed and lockout-safe**. Running `du_setup.sh --quiet` without valid user and SSH key configuration will intentionally abort during pre-flight validation before modifying any packages or system files.
 
-### System checks
-
-Privilege verification enforces root execution, verifies compatible Debian/Ubuntu versions, confirms /var/log and /etc/shadow writability, and ensures network access to package repositories.
-SSH daemon availability is checked and noted for service unit names (ssh.service, sshd.service, ssh.socket) to support OS differences and socket activation behavior.
-If unsupported versions are detected, a warning and operator confirmation gate allow opting into best-effort execution with logged caveats.
-
-### Dependency & update management
-
-The script updates package indexes, installs essentials (curl, sudo, gpg, and SSH components), and performs non-interactive upgrades to ensure a secure baseline before further changes.
-All installations use non-interactive flags to prevent stalls in automation and to keep deterministic behavior across runs and environments.
-Package installation and upgrade errors are logged and surfaced with early exits to avoid partial or inconsistent states.
-
-### User management
-
-A non-root administrative user is created or reused with validated usernames, optional password setting, and SSH key provisioning or generation, with permissions corrections to ensure secure access.
-SSH keys are validated for format, deduplicated in authorized_keys, and generated when absent using Ed25519 with guidance to securely export and store the private key, including IPv4/IPv6 connection examples printed for operator testing.
-The user is added to the sudo group with verification, and existing accounts without keys are flagged so keys can be added before disabling password logins.
-
-### System configuration
-
-The script sets and confirms hostname (static and pretty), synchronizes /etc/hosts, prompts and validates timezone settings, and can reconfigure locales interactively, applying new locale settings to the current environment in v0.65+.
-A secure backup directory is prepared and populated with pre-change snapshots of key configuration files to allow targeted restoration if needed.
-IPv4 and IPv6 public addresses are detected and displayed in v0.66 to aid SSH testing and documentation of access endpoints.
-
-### SSH hardening
-
-SSH is hardened using modular config and service-specific overrides, with a custom port in 1024–65535, disabled root login, disabled password authentication, reduced auth tries, and a legal/security banner.
-The script supports Ubuntu’s ssh.socket and ssh.service as well as sshd.service (Debian), generating appropriate systemd overrides or direct configuration edits based on OS and version, including Ubuntu 24.04 handling of Port in sshd_config.
-Critically, a mandatory out-of-band SSH login test gate ensures changes finalize only after successful connection; otherwise, a thorough rollback routine restores previous configs and port bindings.
-
-Example hardening (modular file):
+### Quick Start
 
 ```bash
-# /etc/ssh/sshd_config.d/99-hardening.conf
+# 1. Copy the example config from the repository and lock down permissions
+cp du_setup.env.example du_setup.env
+chmod 600 du_setup.env
+
+# 2. Edit at minimum DU_USERNAME and DU_SSH_PUBLIC_KEY
+nano du_setup.env
+
+# 3. Execute unattended provisioning
+sudo -E ./du_setup.sh --config ./du_setup.env --quiet
+```
+
+You can also override individual settings from the command line without editing the file (exported environment variables always take precedence over values in `--config`):
+
+```bash
+DU_HOSTNAME="prod-web-01" DU_AUTO_REBOOT="true" \
+  sudo -E ./du_setup.sh --config ./du_setup.env --quiet
+```
+
+### How `--config` Parsing & Pre-Flight Validation Work
+
+- **Safe Line-by-Line Parser (`load_config_file`)**:
+  - Does **not** use `source` or `eval` (preventing arbitrary shell execution from config files).
+  - Accepts **only** `DU_[A-Z0-9_]+` variable names; any other key aborts immediately with a syntax error.
+  - Supports optional leading `export`, single/double-quoted values, and `#` comments.
+  - Preserves any `DU_*` variables already set in the environment.
+- **Strict Pre-Flight Gate (`validate_quiet_mode_config`)**:
+  - Runs **before** `check_dependencies()` or any `apt-get` call so invalid configs leave the server untouched.
+  - Requires a valid non-root `DU_USERNAME` (rejects `root`, UID `0`, and existing users whose login shell is `nologin`, `false`, `sync`, `halt`, `shutdown`, `/dev/null`, or non-executable).
+  - Respects `DU_USE_EXISTING_USER="false"` (aborts if `DU_USERNAME` already exists).
+  - Requires at least one valid SSH public key in `DU_SSH_PUBLIC_KEY` (multiple keys may be separated with `|`) **unless** the existing user already has a valid `~/.ssh/authorized_keys` file.
+  - Validates SSH keys (including OpenSSH `authorized_keys` options such as `from="..."`, `restrict`, `expiry-time="..."`, `command="..."`) via `ssh-keygen -lf` when available, or via strict **RFC 4253 binary wire-format decoding** on minimal hosts where `openssh-client` has not been installed yet. Placeholder strings like `PASTE_YOUR_SSH_PUBLIC_KEY_HERE` are rejected immediately.
+  - Validates `DU_HOSTNAME`, `DU_TIMEZONE` (verifies `/usr/share/zoneinfo/<tz>`), and `DU_SSH_PORT` (`1024–65535`, or the currently active SSH port such as `22`).
+
+### Sudo Password Behavior in `--quiet` Mode
+
+| Configuration | Behavior |
+| :-- | :-- |
+| `DU_USER_PASSWORD` set | Applies the specified password via `chpasswd` (for new or existing users) and removes any old `.du_initial_sudo_password` file. |
+| `DU_USER_PASSWORD` empty & `DU_PASSWORDLESS_SUDO="true"` | Writes `/etc/sudoers.d/99-<username>-nopasswd` (`0440`, symlink-protected) enabling `NOPASSWD: ALL`. |
+| `DU_USER_PASSWORD` empty & `DU_GENERATE_RANDOM_PASSWORD="true"` *(default)* | For new users (or existing key-only/cloud-init accounts with no active password), generates a 24-character alphanumeric password, saves it (`0600`, owned by `<username>`) to `/home/<username>/.du_initial_sudo_password`, and installs a self-clearing login notice at `/etc/profile.d/du-setup-pass-notice.sh` reminding you to save it and run `shred -u ~/.du_initial_sudo_password`. Existing accounts that already have an active password retain it unchanged. |
+| All three empty/`false` | Account has no sudo password configured (SSH key access works, `sudo` will not authenticate unless external sudoers rules exist). |
+
+### Steps Skipped or Defaulted in `--quiet` Mode
+
+- **Skipped automatically (interactive-only):** SSH 2FA (TOTP), interactive locale reconfiguration, remote backup wizard, and provider package cleanup.
+- **Safe defaults when unset:** `DU_HOSTNAME` keeps current short hostname, `DU_TIMEZONE` defaults to `Etc/UTC`, `DU_SSH_PORT` keeps the current SSH port or `2222`, `DU_IDS` defaults to `fail2ban`, `DU_VPN` defaults to `none`, and `DU_AUTO_REBOOT` defaults to `false`.
+
+### Complete `DU_*` Configuration Reference
+
+All boolean flags accept `true`/`false`, `yes`/`no`, `y`/`n`, `1`/`0`, or `on`/`off` (case-insensitive).
+
+#### Admin User, SSH Keys & Shell
+
+| Variable | Example / Default (`du_setup.env.example`) | Description |
+| :-- | :-- | :-- |
+| `DU_USERNAME` | `"deploy"` | **Required in `--quiet`.** Non-root admin username (`[a-z_][a-z0-9_-]*`, max 32 chars). |
+| `DU_SSH_PUBLIC_KEY` | `"ssh-ed25519 AAAA..."` | **Required in `--quiet`** for new users or existing users without valid `authorized_keys`. Separate multiple keys with `\|`. |
+| `DU_USE_EXISTING_USER` | `"true"` | Reuse `DU_USERNAME` if the account already exists (`false` aborts in `--quiet`). |
+| `DU_USER_PASSWORD` | `""` | Explicit sudo password to set via `chpasswd`. Leave empty to auto-generate or retain existing password. |
+| `DU_GENERATE_RANDOM_PASSWORD` | `"true"` | Auto-generate a 24-char initial sudo password saved at `~/.du_initial_sudo_password` when no password is set. |
+| `DU_PASSWORDLESS_SUDO` | `"false"` | Grant `NOPASSWD: ALL` via `/etc/sudoers.d/99-<user>-nopasswd` (use only when explicitly required). |
+| `DU_INSTALL_CUSTOM_BASHRC` | `"false"` | Install the script's enhanced custom `.bashrc` for `DU_USERNAME`. |
+
+#### System Identity & SSH Port
+
+| Variable | Example / Default | Description |
+| :-- | :-- | :-- |
+| `DU_HOSTNAME` | `""` | Static hostname; empty keeps current short hostname in `--quiet`. |
+| `DU_PRETTY_HOSTNAME` | `""` | Pretty hostname; defaults to `DU_HOSTNAME`. |
+| `DU_SSH_PORT` | `"2222"` | Target SSH port (`1024–65535`, or the current active SSH port). |
+| `DU_TIMEZONE` | `"Etc/UTC"` | Valid `/usr/share/zoneinfo/` timezone (e.g., `Europe/London`, `America/New_York`). |
+
+#### Firewall (UFW)
+
+| Variable | Example / Default | Description |
+| :-- | :-- | :-- |
+| `DU_ALLOW_HTTP` | `"false"` | Open `80/tcp` in UFW. |
+| `DU_ALLOW_HTTPS` | `"false"` | Open `443/tcp` in UFW. |
+| `DU_ALLOW_TAILSCALE_UDP` | `"false"` | Open `41641/udp` in UFW for direct Tailscale connections. |
+| `DU_CUSTOM_UFW_PORTS` | `""` | Space-separated extra UFW ports (e.g., `"8080/tcp 8443/tcp 51820/udp"`). |
+
+#### Intrusion Detection / Prevention (`DU_IDS`)
+
+| Variable | Example / Default | Description |
+| :-- | :-- | :-- |
+| `DU_IDS` | `"fail2ban"` | Choose `fail2ban`, `crowdsec`, or `none` (also accepts `1`/`2`/`3`/`skip`). |
+| `DU_FAIL2BAN_WHITELIST_CURRENT_IP` | `"false"` | Auto-add the detected active SSH client IP to Fail2Ban `ignoreip`. |
+| `DU_FAIL2BAN_IGNORE_IPS` | `""` | Space-separated IPs/CIDRs to whitelist in Fail2Ban (e.g., `"100.64.0.0/10 192.168.1.0/24"`). |
+| `DU_FAIL2BAN_UFW_PROBES` | `"false"` | Enable optional Fail2Ban `ufw-probes` TCP SYN port-scan jail (whitelist admin IPs first if enabling). |
+| `DU_CROWDSEC_COLLECTIONS` | `""` | Space-separated additional CrowdSec hub collections (e.g., `"crowdsecurity/nginx crowdsecurity/http-cve"`). |
+| `DU_CROWDSEC_ENROLL_KEY` | `""` | Optional CrowdSec Console enrollment key. |
+
+#### OS Hardening, DNS & Docker
+
+| Variable | Example / Default | Description |
+| :-- | :-- | :-- |
+| `DU_ENABLE_AUTO_UPDATES` | `"true"` | Enable `unattended-upgrades` automatic security updates. |
+| `DU_ENABLE_SECURE_DNS` | `"false"` | Configure `systemd-resolved` with Quad9 + Cloudflare DNS-over-TLS (`DoT`). |
+| `DU_ENABLE_KERNEL_HARDENING` | `"true"` | Apply `/etc/sysctl.d/99-du-hardening.conf`. |
+| `DU_INSTALL_DOCKER` | `"false"` | Install Docker Engine, Compose plugin, Buildx, and `skopeo` with hardened `daemon.json`. |
+| `DU_DOCKER_UFW_HARDEN` | `"true"` | Inject managed IPv4/IPv6 `DOCKER-USER` conntrack DNAT rules into UFW `after.rules`/`after6.rules`. |
+| `DU_INSTALL_DTOP` | `"false"` | Install `dtop` Docker TUI into `/home/<username>/.local/bin/dtop`. |
+
+#### Mesh VPN (`DU_VPN`)
+
+| Variable | Example / Default | Description |
+| :-- | :-- | :-- |
+| `DU_VPN` | `"none"` | Choose `none`, `tailscale`, `netbird`, or `both` (also accepts `1`/`2`/`3`/`4`/`skip`). |
+| `DU_TAILSCALE_AUTH_KEY` | `""` | Tailscale pre-auth key (`tskey-auth-...` for standard Tailscale, or custom server key). |
+| `DU_TAILSCALE_LOGIN_SERVER` | `""` | Optional custom coordination/Headscale `https://` URL. |
+| `DU_TAILSCALE_FLAGS` | `""` | Space-separated flags from `--ssh`, `--advertise-exit-node`, `--accept-dns`, `--accept-routes`. |
+| `DU_NETBIRD_SETUP_KEY` | `""` | NetBird setup key for non-interactive registration. |
+| `DU_NETBIRD_MANAGEMENT_URL` | `""` | Optional self-hosted NetBird management URL (e.g., `"https://netbird.example.com:33073"`). |
+
+#### Swap, Auditing & Reboot
+
+| Variable | Example / Default | Description |
+| :-- | :-- | :-- |
+| `DU_CONFIGURE_SWAP` | `"false"` | Create or resize `/swapfile` (skipped in containers). |
+| `DU_SWAP_SIZE` | `"2G"` | Swap size in `M` or `G` (minimum `128M`, checked against free disk space). |
+| `DU_SWAPPINESS` | `"10"` | `vm.swappiness` value (`0–100`). |
+| `DU_VFS_CACHE_PRESSURE` | `"50"` | `vm.vfs_cache_pressure` value (`1–1000`). |
+| `DU_RUN_SECURITY_AUDIT` | `"false"` | Install and run `lynis audit system --quick`. |
+| `DU_RUN_DEBSECAN` | `"false"` | Also install and run `debsecan` CVE audit (Debian only, requires `DU_RUN_SECURITY_AUDIT="true"`). |
+| `DU_AUTO_REBOOT` | `"false"` | Automatically reboot at the end of the run (`false` leaves reboot manual). |
+
+### Example Unattended `du_setup.env`
+
+```ini
+DU_USERNAME="deploy"
+DU_SSH_PUBLIC_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... admin@workstation"
+DU_USE_EXISTING_USER="true"
+
+DU_HOSTNAME="app-prod-01"
+DU_PRETTY_HOSTNAME="Production App Server 01"
+DU_SSH_PORT="2222"
+DU_TIMEZONE="Etc/UTC"
+
+DU_GENERATE_RANDOM_PASSWORD="true"
+DU_PASSWORDLESS_SUDO="false"
+DU_INSTALL_CUSTOM_BASHRC="true"
+
+DU_ALLOW_HTTP="true"
+DU_ALLOW_HTTPS="true"
+DU_ALLOW_TAILSCALE_UDP="true"
+
+DU_IDS="fail2ban"
+DU_FAIL2BAN_IGNORE_IPS="100.64.0.0/10"
+DU_FAIL2BAN_UFW_PROBES="false"
+
+DU_ENABLE_AUTO_UPDATES="true"
+DU_ENABLE_SECURE_DNS="true"
+DU_ENABLE_KERNEL_HARDENING="true"
+
+DU_INSTALL_DOCKER="true"
+DU_DOCKER_UFW_HARDEN="true"
+DU_INSTALL_DTOP="true"
+
+DU_VPN="tailscale"
+DU_TAILSCALE_AUTH_KEY="tskey-auth-xxxxxxxxxxxxxxxx"
+DU_TAILSCALE_FLAGS="--accept-dns --accept-routes"
+
+DU_CONFIGURE_SWAP="true"
+DU_SWAP_SIZE="2G"
+DU_RUN_SECURITY_AUDIT="true"
+DU_AUTO_REBOOT="false"
+```
+
+---
+
+## Detailed Feature Explanations
+
+### Startup `PATH` Normalization & Minimal-Server Dependencies
+
+Right after `set -euo pipefail`, `ensure_system_path()` appends any missing standard directories (`/usr/local/sbin`, `/usr/sbin`, `/sbin`, `/usr/local/bin`, `/usr/bin`, `/bin`) while preserving existing prefix entries. This prevents `command not found` failures (such as `usermod`, `adduser`, `ufw`, `sshd`, `sysctl`, or `swapon`) when invoked under minimal root shells like Debian `su` without `-`, `sudo su`, or non-login SSH.
+
+Before system checks run, `check_dependencies()` verifies and installs any missing core dependencies required on minimal netinst/VPS images:
+
+- `curl`, `ca-certificates`, `sudo`, `gpg`
+- `passwd` (`usermod`, `chpasswd`, `groupadd`, `userdel`) and `adduser`
+- `iproute2` (`ip`, `ss`) and `procps` (`ps`, `pgrep`, `pkill`, `sysctl`, `free`)
+
+After installing packages in both `check_dependencies()` and `install_packages()`, the script runs `hash -r` so Bash refreshes its executable lookup cache immediately.
+
+### System Checks, Environment Detection & Self-Update
+
+- **Compatibility & Sanity (`check_system`)**: Confirms root execution, detects containers (`/proc/1/cgroup`), checks `/etc/os-release` against Debian 12–13 and Ubuntu 20.04–26.10, checks preliminary SSH service state (`ssh.service`, `sshd.service`, or `pgrep sshd`), confirms internet reachability (with guarded `wget` fallback), validates `/var/log` writability, and fixes `/etc/shadow` permissions to `640 root:shadow` if altered.
+- **Self-Update (`run_update_check`)**: Fetches the latest `CURRENT_VERSION` from GitHub, compares versions with `sort -V`, downloads the script and `.sha256` file into a secure temporary directory, verifies the SHA256 checksum and `bash -n` syntax, and replaces the script safely if confirmed.
+- **Environment Detection (`detect_environment`)**: Inspects `systemd-detect-virt`, `dmidecode`, `/sys/class/dmi/id/*`, and `/etc/cloud/cloud.cfg.d/` to classify the host (`bare-metal`, `commercial-cloud`, `personal-vm`, `uncertain-kvm`, `uncertain-xen`) and identify major cloud providers (DigitalOcean, Hetzner, Vultr, Linode/Akamai, OVH, AWS, GCP, Azure).
+- **Resilient IP Detection (`collect_config`)**: Uses explicit IPv4/IPv6 route probes (`ip -4/-6 route get`) and short-timeout multi-endpoint lookups (`icanhazip.com`, `ifconfig.me`, `ip.me`, `ip.wiredalter.com`) so IPv6-only servers or local VMs never hang or abort.
+
+### User Management, Sudo Policy & Custom `.bashrc`
+
+- **Account Creation or Reuse (`setup_user`)**: Validates username syntax and rejects `root`/UID `0` or non-login shells. If a group with the chosen username already exists (common with `admin` on Ubuntu), attaches the new user with `adduser --ingroup`.
+- **SSH Key Validation & StrictModes**: Validates provided keys via `ssh-keygen -lf` (or RFC 4253 binary validation before `openssh-client` is installed), deduplicates entries atomically as the target user without following symlinks, and verifies OpenSSH `StrictModes` ownership/permissions all the way up the canonical parent directory tree. If no local key is provided interactively, generates dedicated Ed25519 user and server keys and displays the private key once for download.
+- **Sudo Password Safety**: Supports explicit passwords, secure 24-character auto-generated passwords saved to `/home/<user>/.du_initial_sudo_password` (`0600`) with a self-clearing `/etc/profile.d/du-setup-pass-notice.sh` reminder, or opt-in `NOPASSWD` sudoers (`/etc/sudoers.d/99-<user>-nopasswd`). Pre-existing external `NOPASSWD` rules under `/etc/sudoers.d/` are detected and surfaced in the final report.
+- **Optional Custom `.bashrc`**: Replaces (backing up any non-default `.bashrc` and never overwriting symlinks) with a performance-tuned shell config featuring Git branch prompts, `nano` as default editor, `sysinfo`, `netsum`, `checkupdates`, `diskcheck`, `psgrep`, `localip`, Docker shortcuts (`dsh`, `dcstatus`, `dfollow`, `dip`, `dbinds`, `dcupdate`), and a built-in `bashhelp` (`bh`) command reference.
+
+### System Configuration
+
+- Backs up the script itself plus `/etc/hosts`, `/etc/fstab`, and `/etc/sysctl.conf` into `/root/setup_harden_backup_<timestamp>/`.
+- Validates timezones directly against `/usr/share/zoneinfo/<tz>` (file check) and applies changes via `timedatectl`.
+- Interactive locale setup automatically installs the `locales` package on-demand if missing on minimal servers, runs `dpkg-reconfigure locales`, and reloads `/etc/default/locale` into the active session.
+- Updates static and pretty hostnames via `hostnamectl`, patches `/etc/hosts` (`127.0.1.1`), disables `cloud-init` hostname/hosts overwriting (`/etc/cloud/cloud.cfg.d/99-du-setup-hosts.cfg`), and patches `/etc/cloud/templates/hosts.*.tmpl` when present.
+
+### Firewall Configuration (UFW)
+
+- Configures default policies: `deny incoming`, `allow outgoing`.
+- Applies native brute-force rate limiting for SSH using **`ufw limit "$SSH_PORT"/tcp`** (instead of plain `allow`).
+- Automatically detects IPv6 kernel support (`/proc/net/if_inet6`) and enforces `IPV6=yes` in `/etc/default/ufw`.
+- Offers optional rules for HTTP (`80/tcp`), HTTPS (`443/tcp`), Tailscale (`41641/udp`), and validated custom ports (`<port>[/tcp|/udp]`) with audit comments.
+- When changing SSH ports, adds a temporary `ufw limit` rule for the previous port during transition and removes it only after SSH on the new port is verified.
+
+### Intrusion Detection & Prevention (Fail2Ban vs CrowdSec)
+
+During setup (or via `DU_IDS`), you choose between **Fail2Ban**, **CrowdSec**, or **None**:
+
+#### Option 1: Fail2Ban (Default)
+
+- Installs `fail2ban`, `nftables`, and `python3-systemd`.
+- Uses native **`banaction = nftables-allports`** with `blocktype = drop` via `/etc/fail2ban/action.d/nftables-allports.local` (high-performance kernel-level drops across all protocols).
+- Auto-detects your current SSH connection IP (from `SSH_CONNECTION`, `who -m`, or `ss`) and offers to whitelist it alongside custom IPv4/IPv6 addresses or CIDR ranges (deduplicated into `ignoreip`).
+- Configures `[sshd]` using `backend = systemd` (works natively on modern Debian/Ubuntu systems without `/var/log/auth.log`).
+- Keeps `[ufw-probes]` **disabled by default** to prevent spoofed pre-handshake TCP SYN packets from banning legitimate IPs; when opted in, its filter (`/etc/fail2ban/filter.d/ufw-probes.conf`) strictly matches `PROTO=TCP ... SYN` (ignoring spoofable stateless UDP probes) and initializes `/var/log/ufw.log` with `rsyslog`-compatible ownership.
+
+Generated `/etc/fail2ban/jail.local`:
+
+```ini
+[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1 <whitelisted_ips>
+bantime = 1d
+findtime = 10m
+maxretry = 5
+banaction = nftables-allports
+
+[sshd]
+enabled = true
+port = <custom_port>
+backend = systemd
+
+[ufw-probes]
+enabled = false
+port = all
+filter = ufw-probes
+logpath = /var/log/ufw.log
+maxretry = 3
+```
+
+#### Option 2: CrowdSec
+
+- Sets up the official CrowdSec repository and installs `crowdsec` plus `crowdsec-firewall-bouncer-iptables`.
+- Installs core collections (`crowdsecurity/linux`, `crowdsecurity/iptables`) and configures `/var/log/ufw.log` acquisition in `/etc/crowdsec/acquis.d/ufw.yaml`.
+- Supports installing additional hub collections (e.g., `crowdsecurity/nginx`, `crowdsecurity/http-cve`) with interactive log acquisition generation or via `DU_CROWDSEC_COLLECTIONS`.
+- Supports optional CrowdSec Console enrollment (`cscli console enroll`) interactively or via `DU_CROWDSEC_ENROLL_KEY`.
+
+### SSH Hardening & Automatic Rollback
+
+- Detects `ssh.socket`, `ssh.service`, or `sshd.service` automatically and writes systemd drop-in overrides (`/etc/systemd/system/ssh.socket.d/override.conf` or `/etc/systemd/system/<service>.d/override.conf`).
+- Writes hardening directives to a **low-lexical-order drop-in** (`/etc/ssh/sshd_config.d/10-hardening.conf`) so OpenSSH's first-match-wins evaluation takes precedence over cloud-provider drop-ins (such as `50-cloud-init.conf`):
+
+```sshconfig
+# /etc/ssh/sshd_config.d/10-hardening.conf
+Port <custom_port>
 PermitRootLogin no
 PasswordAuthentication no
+PermitEmptyPasswords no
+KbdInteractiveAuthentication no
 PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
 MaxAuthTries 3
 ClientAliveInterval 300
 ClientAliveCountMax 2
@@ -237,661 +557,299 @@ PrintMotd no
 Banner /etc/issue.net
 ```
 
+- **Effective Config Verification (`verify_sshd_effective_pubkey_config`)**: Before restarting SSH, queries `sshd -t` and `sshd -T -C ...` (case-insensitive for OpenSSH 10.4+ / Ubuntu 26.10) across client/LAN/VPN/Match contexts to prove `PubkeyAuthentication` resolves to `yes` and `AuthorizedKeysFile` actually resolves to the admin user's verified `authorized_keys`.
+- **Context-Aware Connection Instructions & Rollback**: Displays reachable public, internal LAN, IPv6, Tailscale, and NetBird SSH commands, confirms root login is rejected, verifies the new port is listening, and triggers `rollback_ssh_changes()` automatically on ERR, disconnect, or failed verification (restoring original `sshd_config`, removing overrides, and rolling back UFW rules).
 
-### Firewall configuration (UFW)
+### Two-Factor Authentication (2FA / TOTP for SSH)
 
-UFW is enabled with default deny incoming and allow outgoing, with explicit allow for the chosen SSH port to avoid lockouts and optional allowances for HTTP/HTTPS and Tailscale UDP 41641.
-Rules include descriptive comments for audit clarity, and a reminder is issued to align provider-managed edge firewalls with local rules to ensure reachability.
-Custom ports can be added with validation that accepts port or port/protocol forms, with rule deduplication and safe insertion logic.
+- Available in interactive mode (`configure_2fa`, skipped in `--quiet`).
+- Installs `libpam-google-authenticator` and `qrencode`, generates a TOTP secret for the admin user, displays an ANSI QR code, secret key, and 8-digit emergency scratch codes in the terminal.
+- Backs up `/etc/pam.d/sshd`, inserts `auth required pam_google_authenticator.so nullok`, and comments out `@include common-auth` so key-only users are prompted strictly for **SSH Key + TOTP code** (avoiding `pam_unix` password lockouts).
+- Creates `/etc/ssh/sshd_config.d/95-2fa-<username>.conf` enforcing `AuthenticationMethods publickey,keyboard-interactive` for that user while keeping `AuthenticationMethods publickey` globally in `10-hardening.conf`.
+- Validates with `sshd -t`, restarts SSH, and requires live confirmation from a second terminal—automatically reverting PAM and SSH configs if verification fails or times out.
 
-### Intrusion prevention (Fail2Ban)
+### Automatic Security Updates & Time Sync
 
-Fail2Ban is installed and configured to protect SSH on the custom port and to monitor UFW logs for blocked probes, using a custom filter to detect scans and repeated offenses.
-To avoid Fail2Ban startup issues when ufw.log is missing, the script creates an empty /var/log/ufw.log before enabling jails and restarting the service (v0.62), improving reliability on fresh systems.
-Default jails use bantime 1h, findtime 10m, and maxretry 3, balancing blocking responsiveness with operational continuity while preserving log visibility.
+- **Unattended Upgrades (`configure_auto_updates`)**: Enables `unattended-upgrades` non-interactively via `debconf-set-selections` and `dpkg-reconfigure`.
+- **Chrony (`configure_time_sync`)**: Enables and starts `chrony`, verifies active status, and logs `chronyc tracking`.
 
-Example SSH jail:
+### Secure Encrypted DNS (DNS-over-TLS)
 
-```ini
-[sshd]
-enabled = true
-port = <custom_port>
-logpath = %(sshd_log)s
-backend = %(sshd_backend)s
-bantime = 1h
-findtime = 10m
-maxretry = 3
-```
+- Optional (`configure_secure_dns` / `DU_ENABLE_SECURE_DNS`).
+- Installs `systemd-resolved` if missing and writes `/etc/systemd/resolved.conf.d/99-secure-dns.conf`:
+  - **Primary DNS**: Quad9 IPv4 & IPv6 (`dns.quad9.net`)
+  - **Fallback DNS**: Cloudflare IPv4 & IPv6 (`cloudflare-dns.com`)
+  - **`Domains=~.`**: Globally overrides DHCP-assigned resolvers
+  - **`DNSOverTLS=opportunistic`**, **`DNSSEC=allow-downgrade`**, **`MulticastDNS=no`**, **`LLMNR=no`**
+- Safely attempts `chattr -i /etc/resolv.conf` before symlinking `/etc/resolv.conf` to `/run/systemd/resolve/stub-resolv.conf`, warning gracefully rather than aborting if a VPS provider locks `/etc/resolv.conf`.
 
+### Kernel Security Hardening (`sysctl`)
 
-### Automatic security updates
+- Writes `/etc/sysctl.d/99-du-hardening.conf` (idempotent `cmp -s` check) and loads it immediately with `sysctl -p`:
+  - **IPv4**: `rp_filter=1`, `tcp_syncookies=1`, `accept_redirects=0`, `secure_redirects=1`, `accept_source_route=0`, `log_martians=1`.
+  - **IPv6 & Docker SLAAC**: `accept_redirects=0`, `accept_source_route=0`, plus `net.ipv6.conf.{all,default,<MAIN_IFACE>}.accept_ra=2` so IPv6 SLAAC keeps working when Docker enables forwarding.
+  - **Kernel & Filesystem**: `kernel.randomize_va_space=2`, `kernel.kptr_restrict=2`, `kernel.dmesg_restrict=1`, `kernel.yama.ptrace_scope=1`, `fs.protected_hardlinks=1`, `fs.protected_symlinks=1`.
 
-unattended-upgrades can be enabled with non-interactive configuration, setting conservative patching behavior that focuses on security updates to reduce vulnerability windows.
-The script reconfigures via debconf to ensure the service is enabled and emits status guidance for verification and ongoing maintenance.
-Operators can opt out in environments requiring strict change windows and manual approvals, with the script reporting the choice.
+### Docker Engine, UFW `DOCKER-USER` Guard & `dtop`
 
-### Time synchronization (Chrony)
+- Installs official Docker Engine (`docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`) and **`skopeo`**, adds the admin user to the `docker` group, and gracefully warns instead of aborting if installation fails.
+- Writes a hardened `/etc/docker/daemon.json` with compressed JSON log rotation (`10m` × 5), `live-restore: true`, native IPv6 + `ip6tables`, private pools (`172.20.0.0/16`, `fd00::/80`), `userland-proxy: false`, `nofile` ulimit (`64000`), BuildKit enabled, and Quad9/Cloudflare DNS.
+- **Docker + UFW `DOCKER-USER` Hardening (`configure_docker_ufw_hardening`)**:
+  - By default on Linux, `docker run -p 8080:8080` writes directly to `iptables`/`ip6tables` and **bypasses UFW** incoming rules.
+  - `du_setup.sh` injects a managed IPv4 & IPv6 `DOCKER-USER` block (matching `conntrack --ctstate DNAT`) into `/etc/ufw/after.rules` and `/etc/ufw/after6.rules` (backed up and auto-reverted if `ufw reload` fails) **before** running the `hello-world` smoke test.
+  - Once enabled, published container ports are blocked from external networks by default unless bound to `127.0.0.1` behind a reverse proxy or explicitly permitted via `sudo ufw route allow proto tcp from any to any port <INTERNAL_CONTAINER_PORT>`.
+- **Optional `dtop`**: Offers to install the [dtop](https://github.com/amir20/dtop) Docker container monitoring TUI into `/home/<username>/.local/bin/dtop` and adds `~/.local/bin` to `.bashrc`.
 
-Chrony is installed and enabled for precise NTP synchronization, with status checks (chronyc tracking) included in verification steps to validate time sources and offsets.
-Accurate time underpins log integrity, authentication, certificate validation, and clustered operations; the script documents checks and captures status in logs.
-Chrony’s systemd integration ensures persistent startup across reboots with minimal operator configuration.
+### Mesh VPN (Tailscale & NetBird)
 
-### Kernel security hardening (sysctl)
+Choose **Tailscale**, **NetBird**, **Both**, or **Skip** (or set `DU_VPN`):
 
-A comprehensive set of network and system parameters is applied via /etc/sysctl.d/99-du-hardening.conf with immediate activation, including IPv4 spoofing prevention, SYN cookies, redirect ignoring, source-route blocking, martian logging, ptrace and dmesg restrictions, ASLR, and filesystem link protections.
-Where IPv6 is in use, redirect and source-route protections are applied similarly to strengthen host posture across dual-stack deployments.
-The script checks for idempotence and only updates the sysctl file if contents differ to avoid unnecessary reloads while ensuring persistence across reboots.
+- **Tailscale**: Installs via the official installer, supports standard Tailscale or custom Headscale (`--login-server`), redacts `--auth-key` from all logs and console output, applies optional flags (`--ssh`, `--advertise-exit-node`, `--accept-dns`, `--accept-routes`), uses `tailscale set` idempotently on already-connected nodes, and verifies IP assignment with retries.
+- **NetBird**: Adds the official `pkgs.netbird.io` APT repository and GPG key, supports NetBird Cloud or self-hosted management servers (`--management-url`), connects via `--setup-key` (redacted in logs), and verifies the `wt0` interface IP.
 
-### Docker & Compose (optional)
+### Automated Backup System (Optional, Interactive)
 
-The script configures Docker’s official repository and installs Docker Engine, the Compose plugin, and dependencies, removing obsolete runtimes to avoid conflicts.
-The admin user is added to the docker group, with a hello-world container run to verify installation and permissions, and a note to re-login for group membership to take effect.
-Systemd integration is configured so the daemon starts on boot, and daemon options can be extended after installation via standard configuration paths.
+- Generates a dedicated root Ed25519 key (`/root/.ssh/id_ed25519`) and supports any rsync-over-SSH target including **Hetzner Storage Box** (port `23` + `ssh-copy-id -s` mode).
+- Offers automated key copying via `sshpass` or manual `ssh-copy-id` instructions, plus an immediate SSH/SFTP connectivity test.
+- Prompts for custom backup source directories (default `/home/<username>/`), builds `/root/rsync_exclude.txt`, configures cron schedule (default `5 3 * * *`), and supports **ntfy.sh** (with optional Bearer token) or **Discord** webhook alerts.
+- Generates `/root/run_backup.sh` (`chmod 700`) with dependency checks, `flock` concurrency locking, 10 MB log rotation on `/var/log/backup_rsync.log`, human-readable transfer stats via `numfmt`, and runs an optional single-file **test backup** before installing root's crontab entry.
 
-### Tailscale VPN (optional)
+### Swap File Configuration
 
-Tailscale is installed via the official method, enabling tailscaled and supporting pre-auth keys, exit node advertising, SSH over Tailscale, custom login servers (e.g., headscale), and secure handling/sanitization of credentials in logs.
-Connectivity is verified with IP assignment checks and service status, with diagnostic guidance and retries to handle transient issues in first-boot environments.
-Firewall rules for UDP 41641 are offered, and failure states are recorded with actionable notes for re-authentication and service restart.
+- Automatically skipped in containers (`IS_CONTAINER=true`).
+- Detects active **swap partitions** vs **swap files**: avoids running `fallocate` on physical partitions and offers to keep the partition or disable it (commenting out both device and UUID entries in `/etc/fstab`) before creating `/swapfile`.
+- Validates requested size (`>= 128M`) against free disk space (suggesting an 80% safe maximum if space is tight), tries `fallocate` with `dd` fallback, sets `chmod 600`, persists in `/etc/fstab`, and tunes `vm.swappiness` (default `10`) and `vm.vfs_cache_pressure` (default `50`) in `/etc/sysctl.d/99-swap.conf`.
+- Swap creation failures warn and continue gracefully rather than aborting the entire provisioning run.
 
-### Automated backup system (optional)
+### Security Auditing Suite
 
-The backup system uses rsync-over-SSH with a dedicated root-owned Ed25519 keypair for operations, a configurable set of source directories (defaulting to the new admin’s home), and flexible destination definitions including Hetzner Storage Box on port 23.
-A generated /root/run_backup.sh includes dependency checks, flock-based locking, size-based log rotation (~10MB), robust error handling, notifications (ntfy.sh or Discord), stats extraction, and network validation, with a test backup option to confirm end-to-end configuration.
-The script writes a customizable exclude file at /root/rsync_exclude.txt, schedules cron (default daily at 03:05), and logs all operations to /var/log/backup_rsync.log, using rsync --delete and --stats by default for efficient synchronization and visibility.
+- **Lynis**: Installs `lynis`, runs `lynis audit system --quick`, logs full output to `/var/log/setup_harden_security_audit_<timestamp>.log`, and surfaces the hardening index plus the top 5 Lynis suggestions in the summary report.
+- **debsecan (Debian only)**: Optionally installs and runs `debsecan --suite <VERSION_CODENAME>` to count and log known package CVEs.
 
-Generated backup script capabilities (excerpt):
+### Provider Package & User Cleanup
+
+- Runs interactively at the end of setup (unless `--skip-cleanup` or `--quiet`) or standalone via `--cleanup-preview` / `--cleanup-only`.
+- Uses environment detection to recommend cleanup on commercial cloud VPS hosts while advising caution on personal VMs and skipping bare metal.
+- Scans for common cloud/guest packages (`cloud-init`, `qemu-guest-agent`, `open-vm-tools`, provider monitoring agents), default provisioning users (`ubuntu`, `debian`, `admin`, `cloud-user`, `ec2-user`, `linuxuser`), and `/root/.ssh/authorized_keys`.
+- **Built-in Safeguards**:
+  - Recommends **disabling** `cloud-init` (`/etc/cloud/cloud-init.disabled` + stopping/disabling units) instead of purging it.
+  - Requires double confirmation with explicit risk warnings before removing `qemu-guest-agent`.
+  - Excludes your newly configured/managed admin user and **skips removing the active `SUDO_USER`** mid-run so your live session is never disconnected.
+  - Audits `/root/.ssh/authorized_keys` with an automatic backup and a safe editor fallback (`$EDITOR`, `nano`, `vim`, `vi`).
+
+---
+
+## End-to-End Interactive Walkthrough
+
+This walkthrough reflects the interactive execution flow on a fresh **Ubuntu 24.04 / 26.04 LTS** or **Debian 12 / 13** cloud VPS.
+
+### 1. Preparation & Integrity Check
 
 ```bash
-# Locking, logging, and rsync execution (excerpt)
-exec 200>"$LOCK_FILE"; flock -n 200 || { echo "Backup already running."; exit 1; }
-rsync -avz --delete --stats --exclude-from="$EXCLUDE_FILE" -e "ssh -p $SSH_PORT" $BACKUP_DIRS "${REMOTE_DEST}:${REMOTE_PATH}"
+wget https://raw.githubusercontent.com/buildplan/du_setup/refs/heads/main/du_setup.sh
+wget https://raw.githubusercontent.com/buildplan/du_setup/refs/heads/main/du_setup.sh.sha256
+sha256sum -c du_setup.sh.sha256
+chmod +x du_setup.sh
+sudo -i
+./du_setup.sh
 ```
 
+At startup, the script executes `ensure_system_path`, confirms `EUID == 0`, creates a private temp directory (`/tmp/du_setup.XXXXXX`, mode `700`), and initializes `/var/log/du_setup_<timestamp>.log` (`chmod 600`).
 
-### Swap file configuration (optional)
+### 2. Dependencies, Compatibility & Environment Detection
 
-Swap configuration detects existing swap, validates requested sizes against free space, creates a swap file with appropriate permissions, integrates via fstab, and tunes swappiness and vfs_cache_pressure in a sysctl file, skipping inside containerized environments.
-Verification steps print swapon --show and free -h to confirm allocation and behavior after activation and across reboots.
-Resizing options and safe skips prevent destructive operations on existing swap configurations.
+- **`check_dependencies`**: Verifies `curl`, `ca-certificates`, `sudo`, `gpg`, `passwd` tools, `adduser`, `iproute2`, and `procps`, installs any missing packages, and refreshes the shell hash cache (`hash -r`).
+- **`check_system`**: Confirms OS compatibility, detects SSH unit (`ssh.socket` on Ubuntu 24.04+/26.04 or `ssh.service` on Debian), checks connectivity, `/var/log`, and `/etc/shadow` (`640`).
+- **`run_update_check`**: Compares the local `CURRENT_VERSION` against GitHub and offers a checksum-verified self-update if a newer release exists.
+- **`detect_environment`**: Classifies the host (e.g., `commercial-cloud` / `Hetzner Cloud` or `Vultr`).
 
-### Security auditing suite (optional)
+### 3. Configuration Collection & Essential Packages
 
-Lynis audits produce a hardening index and actionable suggestions, saved under /var/log/setup_harden_security_audit_*.log and summarized in the script report for ongoing tracking.
-Debian systems can also run debsecan to map installed packages to known CVEs, with severity information included for remediation planning and visibility.
-Audit outputs are preserved and integrated into the logging/reporting framework to support compliance, change control, and continuous improvement cycles.
+- **`collect_config`**: Prompts for admin username (e.g., `adminuser`), hostname (`myserver`), pretty hostname (`My Server`), and SSH port (defaults to active port or `2222`). Detects public IPv4/IPv6 and local LAN IP, then displays a summary for confirmation.
+- **`install_packages`**: Runs `apt-get update` and non-interactive `apt-get upgrade`, then installs missing baseline packages (`ufw`, `unattended-upgrades`, `chrony`, `rsync`, `wget`, `vim`, `htop`, `iotop`, `nethogs`, `netcat-openbsd`, `ncdu`, `tree`, `rsyslog`, `cron`, `jq`, `gawk`, `coreutils`, `perl`, `git`, `apt-listchanges`, `ca-certificates`, `gnupg`, `logrotate`, `make`, `ssh`, `openssh-client`, `openssh-server`).
 
----
+### 4. User Management & System Config
 
-## Detailed Feature Walkthrough
+- **`setup_user`**: Creates `adminuser` (or reuses an existing account), sets or auto-generates a sudo password, validates and writes SSH keys to `/home/adminuser/.ssh/authorized_keys` (`0600`), optionally installs the custom `.bashrc`, and confirms `sudo` group membership via `usermod -aG sudo` and `getent group sudo`.
+- **`configure_system`**: Backs up script + `/etc/hosts`, `/etc/fstab`, `/etc/sysctl.conf` into `/root/setup_harden_backup_<timestamp>/`, sets timezone, offers interactive locale setup (installing `locales` if absent), applies static/pretty hostname, updates `/etc/hosts`, and locks down `cloud-init` host overrides.
 
-Below is an example walkthrough to show how script will behave when run on a freash VM or VPS.
+### 5. Firewall (UFW) & Intrusion Prevention (Fail2Ban / CrowdSec)
 
-### **Setup for Walkthrough**
-- **Environment**: A fresh VM running **Debian 12 LTS** (a supported OS) with:
-  - Root privileges (`sudo` or direct root access).
-  - Internet connectivity (for package downloads and Tailscale).
-  - At least 2GB free disk space (for swap and temporary files).
-  - Minimal installation (no prior SSH hardening, UFW, or Fail2Ban configured).
-- **Script Version**: v0.52 (walkthrough was created at v0.52 but still valid)
-- **Execution Mode**: Interactive (not `--quiet`), to capture user prompts and verify decision points.
+- **`configure_firewall`**: Sets default deny incoming / allow outgoing, adds `ufw limit 2222/tcp`, optionally opens HTTP (`80`), HTTPS (`443`), Tailscale (`41641/udp`), or custom ports, auto-enables `IPV6=yes` when IPv6 is present, adds a temporary rule for the previous SSH port (`22/tcp`) during transition, and enables UFW.
+- **IDS Selection**: Prompts for `1) Fail2Ban`, `2) CrowdSec`, or `3) Skip`.
+  - Choosing **Fail2Ban** installs `fail2ban`, `nftables`, and `python3-systemd`, offers to whitelist your detected SSH IP and extra CIDRs, asks whether to enable optional `ufw-probes`, configures `banaction = nftables-allports` + `backend = systemd`, and verifies `fail2ban-client status`.
+  - Choosing **CrowdSec** installs the CrowdSec agent, firewall bouncer, Linux/iptables collections, UFW log acquisition, and optional hub collections/console enrollment.
 
-### **Walkthrough**
+### 6. SSH Hardening & Optional 2FA
 
-#### **1. Preparation**
-- **Download and Permissions**:
-  - The README instructs downloading with `wget https://raw.githubusercontent.com/buildplan/du_setup/refs/heads/main/du_setup.sh` and setting `chmod +x du_setup.sh`.
-  - Assumed command: `sudo ./du_setup.sh`.
-  - The script starts with `#!/bin/bash` and `set -euo pipefail`, ensuring strict error handling.
+- **`configure_ssh`**: Backs up `/etc/ssh/sshd_config`, verifies `StrictModes`, prompts you to confirm SSH key login on the current port in a second terminal, writes systemd overrides + `/etc/ssh/sshd_config.d/10-hardening.conf` + `/etc/issue.net`, validates syntax with `sshd -t` and effective key lookup via `sshd -T -C`, restarts SSH, confirms `root@localhost` is rejected, and waits for your confirmation on port `2222` before removing the temporary UFW rule for port `22`.
+- **`configure_2fa`**: Optionally sets up Google Authenticator TOTP, prints the QR code and emergency codes, updates `/etc/pam.d/sshd` and `/etc/ssh/sshd_config.d/95-2fa-adminuser.conf`, and verifies login in a second terminal with automatic rollback on failure.
 
-- **Log File Creation**:
-  - The script creates `/var/log/du_setup_$(date +%Y%m%d_%H%M%S).log` (e.g., `/var/log/du_setup_20250630_222800.log`) with `chmod 600`.
-  - Backup directory `/root/setup_harden_backup_20250630_222800` is created with `chmod 700`.\c
+### 7. Updates, Time, Secure DNS & Kernel Hardening
 
-#### **2. Main Function Execution**
+- **`configure_auto_updates`**: Enables `unattended-upgrades`.
+- **`configure_time_sync`**: Enables `chrony` and logs `chronyc tracking`.
+- **`configure_secure_dns`**: Optionally configures `systemd-resolved` with Quad9 + Cloudflare DoT.
+- **`configure_kernel_hardening`**: Optionally writes and applies `/etc/sysctl.d/99-du-hardening.conf`.
 
-##### **check_dependencies**
-- **Logic**: Checks for `curl`, `sudo`, and `gpg`. Installs missing dependencies via `apt-get`.
-- **Simulation**:
-  - On a fresh Ubuntu 22.04 VM, `sudo` and `curl` are typically present, but `gpg` might be missing in minimal installs.
-  - The script runs `apt-get install -y -qq gpg` if needed, which should succeed given internet access.
-- **Expected Output**: `✓ All essential dependencies are installed.` (or installs `gpg` if missing).
-- **Potential Issues**: None likely, as `apt-get update` and `install` are robust, and internet is assumed available.
+### 8. Optional Stack: Docker, Mesh VPN, Backups, Swap & Audit
 
-##### **check_system**
-- **Logic**: Verifies root privileges, OS compatibility (Ubuntu 22.04), internet connectivity, SSH service, and `/var/log` writability.
-- **Simulation**:
-  - Root check: `id -u` returns 0 (root), passes.
-  - OS check: `/etc/os-release` confirms `ID=ubuntu`, `VERSION_ID=22.04`, passes.
-  - Container check: No container detected (`/proc/1/cgroup` lacks docker/lxc/kubepod), so `IS_CONTAINER=false`.
-  - SSH check: Assumes `openssh-server` is installed (common in Ubuntu server). Detects `ssh.service` or `sshd.service`.
-  - Internet check: `curl -s --head https://archive.ubuntu.com` succeeds.
-  - `/var/log` and `/etc/shadow` checks: Permissions are correct (640 for `/etc/shadow`, writable `/var/log`).
-- **Expected Output**:
-  ```
-  ✓ Running with root privileges.
-  ✓ Compatible OS detected: Ubuntu 22.04 LTS
-  ✓ Internet connectivity confirmed.
-  ```
-- **Potential Issues**: If `openssh-server` is missing, the script installs it later in `install_packages`. No issues expected.
+- **`install_docker`**: Installs Docker Engine + Compose + `skopeo`, applies hardened `/etc/docker/daemon.json`, offers `DOCKER-USER` UFW hardening, runs `hello-world`, and offers `dtop`.
+- **`configure_mesh_vpn`**: Offers `1) Tailscale`, `2) NetBird`, `3) Both`, or `4) Skip`.
+- **`setup_backup`**: Optionally configures `/root/run_backup.sh`, `/root/rsync_exclude.txt`, test backup, notifications, and root cron.
+- **`configure_swap`**: Detects partitions/files, creates or resizes `/swapfile`, and tunes `sysctl` swap parameters.
+- **`configure_security_audit`**: Optionally runs `lynis` and (on Debian) `debsecan`.
 
-##### **collect_config**
-- **Logic**: Prompts for username, hostname, pretty hostname, and SSH port. Validates inputs.
-- **Simulation Inputs**:
-  - Username: `adminuser` (valid, passes `validate_username`).
-  - Hostname: `myserver` (valid, passes `validate_hostname`).
-  - Pretty hostname: `My Server` (optional, accepted).
-  - SSH port: `2222` (default, passes `validate_port`).
-  - Server IP: Detected via `curl -s https://ifconfig.me` (e.g., `192.0.2.1`).
-  - Confirmation: User confirms the configuration.
-- **Expected Output**:
-  ```
-  Configuration Summary:
-    Username:   adminuser
-    Hostname:   myserver
-    SSH Port:   2222
-    Server IP:  192.0.2.1
-  Continue with this configuration? [Y/n]: y
-  ```
-- **Log Entry**: `Configuration collected: USER=adminuser, HOST=myserver, PORT=2222`
-- **Potential Issues**: Invalid inputs (e.g., username with spaces) prompt re-entry, which is robust. No issues expected.
+### 9. Provider Cleanup, Final Upgrade & Summary Report
 
-##### **install_packages**
-- **Logic**: Updates and upgrades packages, installs essentials (`ufw`, `fail2ban`, `chrony`, `rsync`, etc.).
-- **Simulation**:
-  - `apt-get update` and `apt-get upgrade -y` run silently.
-  - Installs packages like `ufw`, `fail2ban`, `chrony`, `rsync`, `openssh-server`, etc.
-  - Assumes sufficient disk space and internet access.
-- **Expected Output**: `✓ Essential packages installed.`
-- **Potential Issues**: Rare chance of `apt-get` failures due to repository issues, but `set -e` ensures the script exits on error. No issues expected in a fresh VM.
-
-##### **setup_user**
-- **Logic**: Creates `adminuser` if it doesn’t exist, sets a password (or skips for key-only), adds to `sudo` group, and configures SSH keys.
-- **Simulation**:
-  - User `adminuser` doesn’t exist, so `adduser --disabled-password --gecos "" adminuser` runs.
-  - Password prompt: User enters `securepassword123` twice, set via `chpasswd`.
-  - SSH key prompt: User pastes a valid key (`ssh-ed25519 AAAAC3Nza... user@local`).
-  - Key is added to `/home/adminuser/.ssh/authorized_keys` with `chmod 600` and `chown adminuser:adminuser`.
-  - Adds `adminuser` to `sudo` group with `usermod -aG sudo adminuser`.
-- **Expected Output**:
-  ```
-  ✓ User 'adminuser' created.
-  ✓ SSH public key added.
-  ✓ User added to sudo group.
-  ✓ Sudo group membership confirmed for 'adminuser'.
-  ```
-- **Potential Issues**: Password mismatch prompts re-entry. If key is invalid, user is prompted again. Robust validation prevents issues.
-
-##### **configure_system**
-- **Logic**: Sets timezone, hostname, and optionally configures locales. Backs up `/etc/hosts`, `/etc/fstab`, `/etc/sysctl.conf`.
-- **Simulation**:
-  - Timezone: User enters `America/New_York`, validated via `/usr/share/zoneinfo`.
-  - Locale configuration: User skips (`dpkg-reconfigure locales` not run).
-  - Hostname: Sets `myserver` and pretty name `My Server` via `hostnamectl`.
-  - Updates `/etc/hosts` with `127.0.1.1 myserver`.
-- **Expected Output**:
-  ```
-  ✓ Timezone set to America/New_York.
-  ✓ Hostname configured: myserver
-  ```
-- **Potential Issues**: Invalid timezone prompts re-entry. No issues expected.
-
-##### **configure_ssh**
-- **Logic**: Hardens SSH by setting a custom port (2222), disabling root login, enforcing key-based auth, and creating `/etc/issue.net`. Includes rollback on failure.
-- **Simulation**:
-  - Detects `ssh.service` (Ubuntu 22.04).
-  - Current port: 22 (default).
-  - Backs up `/etc/ssh/sshd_config` to `/root/setup_harden_backup_20250630_222800/sshd_config.backup_*`.
-  - Sets port 2222 in `/etc/ssh/sshd_config` (Ubuntu 22.04 uses direct config).
-  - Creates `/etc/ssh/sshd_config.d/99-hardening.conf` with:
-    ```
-    PermitRootLogin no
-    PasswordAuthentication no
-    PubkeyAuthentication yes
-    MaxAuthTries 3
-    ClientAliveInterval 300
-    X11Forwarding no
-    PrintMotd no
-    Banner /etc/issue.net
-    ```
-  - Creates `/etc/issue.net` with a warning banner.
-  - Restarts `ssh.service` and verifies port 2222 with `ss -tuln`.
-  - User tests SSH: `ssh -p 2222 adminuser@192.0.2.1` (assumed successful).
-  - Verifies root login is disabled with `ssh -p 2222 root@localhost` (fails, as expected).
-- **Expected Output**:
-  ```
-  ✓ SSH service restarted on port 2222.
-  ✓ Confirmed: Root SSH login is disabled.
-  ✓ SSH hardening confirmed and finalized.
-  ```
-- **Potential Issues**: If the user fails to test SSH on port 2222, the script rolls back to port 22. The `trap` ensures rollback on errors. No issues expected with correct user input.
-
-##### **configure_firewall**
-- **Logic**: Configures UFW with deny incoming, allow outgoing, and specific ports (2222/tcp, optional 80/tcp, 443/tcp, 41641/udp).
-- **Simulation**:
-  - UFW is inactive initially.
-  - Sets `ufw default deny incoming`, `ufw default allow outgoing`.
-  - Allows `2222/tcp` (SSH).
-  - User allows HTTP (80/tcp) and HTTPS (443/tcp), skips Tailscale (41641/udp) and custom ports.
-  - Enables UFW with `ufw --force enable`.
-- **Expected Output**:
-  ```
-  ✓ HTTP traffic allowed.
-  ✓ HTTPS traffic allowed.
-  ✓ Firewall is active.
-  Status: active
-  To                         Action      From
-  --                         ------      ----
-  2222/tcp (Custom SSH)     ALLOW       Anywhere
-  80/tcp (HTTP)             ALLOW       Anywhere
-  443/tcp (HTTPS)           ALLOW       Anywhere
-  ```
-- **Potential Issues**: If the VPS provider’s firewall blocks port 2222, the user is warned to check. UFW enable failure is caught by `set -e`. No issues expected.
-
-##### **configure_fail2ban**
-- **Logic**: Configures Fail2Ban to monitor SSH on port 2222 with `bantime=1h`, `findtime=10m`, `maxretry=3`.
-- **Simulation**:
-  - Creates `/etc/fail2ban/jail.local` with:
-    ```
-    [DEFAULT]
-    bantime = 1h
-    findtime = 10m
-    maxretry = 3
-    backend = auto
-    [sshd]
-    enabled = true
-    port = 2222
-    logpath = %(sshd_log)s
-    backend = %(sshd_backend)s
-    ```
-  - Enables and restarts `fail2ban`.
-- **Expected Output**:
-  ```
-  ✓ Fail2Ban is active and monitoring port(s) 2222.
-  Status: sshd
-  ```
-- **Potential Issues**: Fail2Ban service failure is caught and exits the script. No issues expected.
-
-##### **configure_auto_updates**
-- **Logic**: Configures `unattended-upgrades` for automatic security updates.
-- **Simulation**:
-  - User confirms enabling auto-updates.
-  - Sets `unattended-upgrades/enable_auto_updates` to `true` and runs `dpkg-reconfigure`.
-- **Expected Output**: `✓ Automatic security updates enabled.`
-- **Potential Issues**: Package is already installed via `install_packages`. No issues expected.
-
-##### **configure_time_sync**
-- **Logic**: Enables and verifies `chrony` for time synchronization.
-- **Simulation**:
-  - `systemctl enable --now chrony` runs.
-  - `chronyc tracking` confirms synchronization.
-- **Expected Output**:
-  ```
-  ✓ Chrony is active for time synchronization.
-  Reference ID    : 192.168.1.1 (time.example.com)
-  Stratum         : 2
-  ...
-  ```
-- **Potential Issues**: Chrony failure is caught and exits. No issues expected.
-
-##### **install_docker**
-- **Logic**: Installs Docker if user confirms, adds `adminuser` to `docker` group, and runs a `hello-world` test.
-- **Simulation**:
-  - User confirms Docker installation.
-  - Removes old runtimes, adds Docker GPG key and repository, installs `docker-ce`, `docker-ce-cli`, etc.
-  - Configures `/etc/docker/daemon.json` with log settings.
-  - Adds `adminuser` to `docker` group.
-  - Runs `docker run --rm hello-world` as `adminuser`.
-- **Expected Output**:
-  ```
-  ✓ Docker sanity check passed.
-  NOTE: 'adminuser' must log out and back in to use Docker without sudo.
-  ```
-- **Potential Issues**: Docker repository issues are caught by `set -e`. No issues expected with internet access.
-
-##### **install_tailscale**
-- **Logic**: Installs Tailscale if confirmed, connects using a pre-auth key, and applies optional flags.
-- **Simulation**:
-  - User confirms Tailscale installation.
-  - Chooses standard Tailscale (option 1).
-  - Enters key: `tskey-auth-xyz123`.
-  - Skips additional flags ( `--ssh`, `--advertise-exit-node`, etc.).
-  - Runs `tailscale up --auth-key=tskey-auth-xyz123 --operator=adminuser`.
-  - Verifies connection with `tailscale ip` (e.g., `100.64.0.1`).
-- **Expected Output**:
-  ```
-  ✓ Tailscale connected successfully. Node IPv4 in tailnet: 100.64.0.1
-  ```
-- **Potential Issues**: Invalid key or network issues are logged to `/tmp/tailscale_status.txt`. Retries (3x) mitigate transient failures.
-
-##### **setup_backup**
-- **Logic**: Configures rsync backups over SSH with optional notifications and a test backup.
-- **Simulation**:
-  - User confirms backup setup.
-  - Backup destination: `u12345@u12345.your-storagebox.de`.
-  - Port: `23` (Hetzner).
-  - Remote path: `/home/backups/`.
-  - Hetzner mode: Enabled (uses `-s` for `ssh-copy-id`).
-  - Key copy: Manual (user runs `ssh-copy-id -p 23 -i /root/.ssh/id_ed25519.pub -s u12345@u12345.your-storagebox.de`).
-  - Creates `/root/.ssh/id_ed25519` if missing.
-  - Creates `/root/rsync_exclude.txt` with defaults.
-  - Cron schedule: `5 3 * * *` (daily at 3:05 AM).
-  - Notifications: Skipped.
-  - Test backup: User confirms, creates `/root/test_backup_*`, runs `rsync` to `u12345@u12345.your-storagebox.de:/home/backups/test_backup/`.
-- **Expected Output**:
-  ```
-  ✓ Root SSH key generated at /root/.ssh/id_ed25519
-  ACTION REQUIRED: Copy the root SSH key to the backup destination.
-  The root user's public key is: ssh-ed25519 AAAAC3Nza... root@myserver
-  Run the following command: ssh-copy-id -p "23" -i "/root/.ssh/id_ed25519.pub" -s "u12345@u12345.your-storagebox.de"
-  ✓ Rsync exclude file created.
-  ✓ Test backup successful! Check /var/log/backup_rsync.log for details.
-  ✓ Backup cron job scheduled: 5 3 * * *
-  ```
-- **Potential Issues**: If the SSH key isn’t copied, the test backup fails, logged to `/var/log/backup_rsync.log`. Manual copy instructions are clear. No issues expected with correct setup.
-
-##### **configure_swap**
-- **Logic**: Configures a swap file if confirmed, with default size 2G.
-- **Simulation**:
-  - User confirms swap creation.
-  - Size: `2G`.
-  - Disk space check: Assumes >2GB available.
-  - Creates `/swapfile` with `fallocate`, `chmod 600`, `mkswap`, `swapon`.
-  - Adds `/swapfile none swap sw 0 0` to `/etc/fstab`.
-  - Sets `vm.swappiness=10`, `vm.vfs_cache_pressure=50` in `/etc/sysctl.d/99-swap.conf`.
-- **Expected Output**:
-  ```
-  ✓ Swap file created: 2G
-  ✓ Swap entry added to /etc/fstab.
-  ✓ Swap settings applied to /etc/sysctl.d/99-swap.conf.
-  NAME      TYPE  SIZE  USED PRIO
-  /swapfile file   2G    0B   -2
-  ```
-- **Potential Issues**: Insufficient disk space exits the script. No issues expected.
-
-##### **configure_security_audit**
-- **Logic**: Runs Lynis and (on Debian) debsecan if confirmed.
-- **Simulation**:
-  - User confirms audit.
-  - Installs `lynis`, runs `lynis audit system --quick`.
-  - Skips debsecan (Ubuntu 22.04, not supported).
-  - Logs to `/var/log/setup_harden_security_audit_20250630_222800.log`.
-  - Extracts hardening index (e.g., `75`).
-- **Expected Output**:
-  ```
-  ✓ Lynis audit completed. Check /var/log/setup_harden_security_audit_20250630_222800.log for details.
-  ℹ debsecan is not supported on Ubuntu. Skipping debsecan audit.
-  ```
-- **Potential Issues**: Lynis failure is logged and doesn’t exit the script. No issues expected.
-
-##### **final_cleanup**
-- **Logic**: Runs `apt-get update`, `upgrade`, `autoremove`, `autoclean`, and reloads daemons.
-- **Simulation**: All commands succeed.
-- **Expected Output**: `✓ Final system update and cleanup complete.`
-- **Potential Issues**: Repository issues are logged as warnings, not fatal. No issues expected.
-
-##### **generate_summary**
-- **Logic**: Summarizes configuration, checks service status, and provides verification steps.
-- **Simulation**:
-  - Services (`ssh.service`, `fail2ban`, `chrony`, `ufw`, `docker`, `tailscaled`) are active.
-  - Backup is configured, test successful.
-  - Tailscale is connected (IP: `100.64.0.1`).
-  - Audit ran, hardening index: `75`, debsecan: `Not supported on Ubuntu`.
-- **Expected Output**:
-  ```
-  Setup Complete!
-  ✓ Service ssh.service is active.
-  ✓ Service fail2ban is active.
-  ✓ Service chrony is active.
-  ✓ Service ufw is active.
-  ✓ Service docker is active.
-  ✓ Service tailscaled is active and connected.
-  ✓ Security audit performed.
-  Configuration Summary:
-    Admin User:      adminuser
-    Hostname:        myserver
-    SSH Port:        2222
-    Server IP:       192.0.2.1
-    Remote Backup:   Enabled
-      - Backup Script: /root/run_backup.sh
-      - Destination:   u12345@u12345.your-storagebox.de
-      - SSH Port:      23
-      - Remote Path:   /home/backups/
-      - Cron Schedule: 5 3 * * *
-      - Notifications: None
-      - Test Status:   Successful
-    Tailscale:       Enabled
-      - Server:        https://controlplane.tailscale.com
-      - Tailscale IPs: 100.64.0.1
-      - Flags:         None
-    Security Audit:  Performed
-      - Audit Log:     /var/log/setup_harden_security_audit_20250630_222800.log
-      - Hardening Index: 75
-      - Vulnerabilities: Not supported on Ubuntu
-    Log File:        /var/log/du_setup_20250630_222800.log
-    Backups:         /root/setup_harden_backup_20250630_222800
-  Post-Reboot Verification Steps:
-    - SSH access:       ssh -p 2222 adminuser@192.0.2.1
-    - Firewall rules:   sudo ufw status verbose
-    - Time sync:        chronyc tracking
-    - Fail2Ban status:  sudo fail2ban-client status sshd
-    - Swap status:      sudo swapon --show && free -h
-    - Hostname:         hostnamectl
-    - Docker status:    docker ps
-    - Tailscale status: tailscale status
-    - Remote Backup:
-        - Verify SSH key: sudo cat /root/.ssh/id_ed25519.pub
-        - Copy key if needed: ssh-copy-id -p 23 -s u12345@u12345.your-storagebox.de
-        - Test backup:     sudo /root/run_backup.sh
-        - Check logs:      sudo less /var/log/backup_rsync.log
-    - Security Audit:
-        - Check results:   sudo less /var/log/setup_harden_security_audit_20250630_222800.log
-  ⚠ ACTION REQUIRED: Ensure the root SSH key (/root/.ssh/id_ed25519.pub) is copied to u12345@u12345.your-storagebox.de.
-  ⚠ A reboot is required to apply all changes cleanly.
-  Reboot now? [Y/n]: n
-  ⚠ Please reboot manually with 'sudo reboot'.
-  ```
+- **`cleanup_provider_packages`**: Reviews `cloud-init`, provider packages, default users, and root SSH keys.
+- **`final_cleanup`**: Runs `apt-get update`, non-interactive `dist-upgrade` (preserving configs), `autoremove --purge`, `autoclean`, and `systemctl daemon-reload`.
+- **`generate_summary`**: Checks service health (`ssh`/`ssh.socket`, `chrony`, `fail2ban`/`crowdsec`, `ufw`, `docker`, `tailscaled`, `netbird`), prints tailored SSH & verification commands, flags any warnings (failed services, `~/.du_initial_sudo_password`, external `NOPASSWD` sudoers), saves everything to `/var/log/du_setup_report_<timestamp>.txt`, and prompts to reboot.
 
 ---
 
-### **Potential Runtime Issues**
-- **SSH Lockout**: If the user fails to test SSH on port 2222, the script rolls back to port 22, preventing lockout. The warning to test in a separate terminal is clear.
-- **Backup Failure**: If the root SSH key isn’t copied to the backup server, the test backup fails, and logs provide clear troubleshooting steps (e.g., `ssh-copy-id`, `nc -zv`).
-- **Tailscale**: Invalid keys or network issues (e.g., UDP 41641 blocked) are caught with retries and logged to `/tmp/tailscale_status.txt`.
-- **Disk Space**: Swap creation checks available space, exiting if insufficient. Assumed 2GB available in the VM.
-- **Package Installation**: Repository failures are caught by `set -e`, and the script exits cleanly.
+## Security Architecture & Defense in Depth
+
+### Layer 1: Access & Identity Control
+
+- **Root Login Blocked**: `PermitRootLogin no` verified automatically after restart.
+- **Key-Only SSH (+ Optional TOTP 2FA)**: `PasswordAuthentication no`, `PermitEmptyPasswords no`, `MaxAuthTries 3`, `10-hardening.conf` first-match precedence, `StrictModes` ancestor checks, and optional `publickey,keyboard-interactive` TOTP MFA.
+- **Safe Sudo Provisioning**: Avoids passwordless sudo by default; auto-generated initial sudo passwords are stored `0600` with self-clearing reminders to `shred -u`.
+
+### Layer 2: Network & Container Perimeter
+
+- **UFW Stateful Firewall**: Default deny incoming, rate-limited SSH (`ufw limit`), automatic IPv6 parity.
+- **Docker `DOCKER-USER` Guard**: Blocks external traffic to published Docker ports (`-p`) via `conntrack --ctstate DNAT` until explicitly opened via `ufw route allow`.
+- **Intrusion Prevention**: Native `nftables-allports` Fail2Ban drops (with spoof-resistant optional `ufw-probes`) or CrowdSec collaborative firewall bouncer.
+- **Encrypted DNS (Optional)**: DNS-over-TLS via Quad9 + Cloudflare with mDNS and LLMNR disabled.
+
+### Layer 3: Kernel & Host Hardening
+
+- **Network & Process Sysctls**: Spoofing protection (`rp_filter`), SYN cookies, disabled redirects/source routing, ASLR, `kptr_restrict=2`, `dmesg_restrict=1`, `yama.ptrace_scope=1`, and hardlink/symlink TOCTOU protection.
+- **Symlink & Parser Safety**: Config files are parsed without `eval`/`source`; `.ssh`, `authorized_keys`, `.bashrc`, and sudoers writes explicitly reject symlinks.
+- **Attack Surface Reduction**: Optional cloud provider agent/user cleanup and root SSH key audit.
+
+### Layer 4: Patching, Visibility & Recovery
+
+- **Automated Patching**: `unattended-upgrades` for timely security updates.
+- **Continuous Visibility**: Lynis & debsecan audits, structured summary reports, and complete execution logs.
+- **Fail-Safe Rollbacks**: Pre-change configuration backups and automated SSH/2FA/UFW rollback paths.
 
 ---
 
-## Security Features
+## Logging, Reports & Backups
 
-### Multi-Layer Defense Strategy
+### Primary Log & Report Files
 
-The script implements defense in depth through multiple security layers:
+| File | Permissions | Purpose | Rotation |
+| :-- | :-- | :-- | :-- |
+| `/var/log/du_setup_<timestamp>.log` | `0600` | Full script execution log (secrets redacted) | Per-run |
+| `/var/log/du_setup_report_<timestamp>.txt` | `0600` | Final service status, configuration summary, and post-reboot commands | Per-run |
+| `/var/log/backup_rsync.log` | `0600` | Automated and test backup results | Auto-rotated at 10 MB (`.1`) |
+| `/var/log/setup_harden_security_audit_<timestamp>.log` | `0600` | Lynis & debsecan audit outputs | Per-run |
 
-#### Layer 1: Access Control
-- **SSH Key Authentication**: Eliminates password-based attacks
-- **Custom SSH Ports**: Reduces automated scanning exposure
-- **User Privilege Separation**: Dedicated admin user with sudo access
+### Configuration Backups
 
-#### Layer 2: Network Security
-- **Stateful Firewall**: UFW with restrictive default policies
-- **Intrusion Prevention**: Fail2Ban with SSH and network monitoring
-- **Connection Monitoring**: Real-time attack detection and response
+**Backup Directory**: `/root/setup_harden_backup_<timestamp>/` (`chmod 700`)
 
-#### Layer 3: System Hardening
-- **Kernel Parameters**: Network stack hardening against common attacks
-- **Service Minimization**: Only essential services enabled
-- **File System Protections**: Hardlink and symlink attack prevention
+Depending on which modules you run, the directory stores pre-change copies of:
 
-#### Layer 4: Monitoring & Updates
-- **Automated Patching**: Unattended security updates
-- **Audit Integration**: Regular security assessments
-- **Logging Infrastructure**: Comprehensive activity logging
-
-### Security Best Practices Implementation
-
-#### Password Security
-- **Strong Requirements**: Enforced complex password policies
-- **Key-Based Auth**: SSH keys preferred over passwords
-- **Account Lockout**: Failed attempt protection via Fail2Ban
-
-#### Network Security
-- **Port Management**: Systematic approach to service exposure
-- **Traffic Filtering**: Application-layer firewall rules
-- **Connection Limits**: Rate limiting and connection throttling
-
-#### System Security
-- **Privilege Escalation**: Controlled sudo access with logging
-- **Process Isolation**: Security boundaries between services
-- **File Permissions**: Restrictive default permissions
-
----
-
-## Logging & Backup System
-
-### Comprehensive Logging Infrastructure
-
-#### Primary Log Files
-
-| Log File | Purpose | Rotation |
-|---|---|---|
-| `/var/log/du_setup_*.log` | Main script execution log | Manual |
-| `/var/log/backup_rsync.log` | Backup operation results | Size-based |
-| `/var/log/setup_harden_security_audit_*.log` | Security audit results | Manual |
-| `/var/log/du_setup_report_*.txt` | Final configuration summary | Manual |
-
-#### Configuration Backup System
-
-**Backup Location**: `/root/setup_harden_backup_<timestamp>/`
-
-**Protected Files**:
-```bash
-# SSH Configuration
-/etc/ssh/sshd_config
-/etc/ssh/sshd_config.d/99-hardening.conf
-
-# System Configuration
-/etc/hosts
-/etc/fstab
-/etc/sysctl.conf
-
-# Security Configuration
-/etc/fail2ban/jail.local
-/etc/ufw/user.rules
-```
-
-#### Log Analysis & Monitoring
-
-**Built-in Analysis**:
-- Service status validation
-- Configuration verification
-- Performance metrics collection
-- Error pattern detection
-
-**External Integration**:
-- Syslog compatibility
-- Centralized logging support
-- Monitoring system integration
-
-### Disaster Recovery Capabilities
-
-#### SSH Recovery Procedures
-```bash
-# Emergency SSH restoration
-LATEST_BACKUP=$(ls -td /root/setup_harden_backup_* | head -1)
-sudo cp "$LATEST_BACKUP"/sshd_config.backup_* /etc/ssh/sshd_config
-sudo rm /etc/ssh/sshd_config.d/99-hardening.conf
-sudo systemctl restart ssh
-```
-
-#### Configuration Rollback
-- **Automated Detection**: Script failures trigger automatic rollback
-- **Manual Recovery**: Step-by-step recovery procedures
-- **Backup Validation**: Integrity checks on backup files
+- `du_setup_v<version>.sh` (audit copy of the executed script)
+- `hosts.backup`, `fstab.backup`, `sysctl.conf.backup`, and patched cloud-init `hosts.*.tmpl.backup`
+- `sshd_config.backup_<timestamp>` (and `sshd_config.2fa_backup_<timestamp>` if fallback mode used)
+- `pam_sshd.backup_<timestamp>` (when 2FA is enabled)
+- `resolved.conf.backup` (when Secure DNS is enabled)
+- `ufw_after.rules.backup_<timestamp>` and `ufw_after6.rules.backup_<timestamp>` (when Docker UFW hardening updates rules)
+- `root_authorized_keys.backup.<timestamp>` (when auditing root SSH keys)
 
 ---
 
 ## Post-Installation Verification
 
-### Essential Service Verification
+### 1. SSH Access & Initial Sudo Password
 
-#### SSH Access Testing
 ```bash
-# Test new SSH configuration
+# Test SSH login on the configured port (with 2FA code if enabled)
 ssh -p <custom_port> <username>@<server_ip>
 
-# Verify key-based authentication
-ssh -p <custom_port> -i ~/.ssh/id_rsa <username>@<server_ip>
+# If an initial random sudo password was generated, save it and shred the file immediately:
+cat ~/.du_initial_sudo_password
+shred -u ~/.du_initial_sudo_password
+
+# Confirm sudo works
+sudo -v
 ```
 
-#### Security Service Status
+### 2. Firewall & Intrusion Prevention
+
 ```bash
-# Firewall status
+# UFW rules (expect LIMIT on SSH port and IPv6 rules if IPv6 is available)
 sudo ufw status verbose
 
-# Fail2Ban jail status
+# If Fail2Ban is installed:
 sudo fail2ban-client status
 sudo fail2ban-client status sshd
-sudo fail2ban-client status ufw-probes
+sudo nft list table inet f2b-table
 
-# Time synchronization
-chronyc tracking
-chronyc sources
+# If CrowdSec is installed:
+sudo cscli metrics
+sudo cscli decisions list
+sudo cscli bouncers list
+sudo cscli collections list
 ```
 
-#### System Configuration Verification
+### 3. Time Sync, Encrypted DNS, Kernel & Swap
+
 ```bash
-# Hostname configuration
+# Time sync
+chronyc tracking
+
+# Hostname
 hostnamectl status
 
-# Swap configuration (if enabled)
-sudo swapon --show
-free -h
+# Secure DNS (if enabled)
+resolvectl status
 
-# Kernel hardening parameters
+# Kernel hardening (if enabled)
 sudo sysctl fs.protected_hardlinks kernel.yama.ptrace_scope net.ipv4.tcp_syncookies
+
+# Swap (if enabled)
+sudo swapon --show && free -h
 ```
 
-### Docker Verification (If Installed)
+### 4. Docker & UFW `DOCKER-USER` Guard (If Installed)
+
 ```bash
-# Docker service status
+# Verify Docker daemon & group membership (after logging out and back in)
 sudo systemctl status docker
+groups "$USER" | grep docker
+docker ps
 
-# User group membership
-groups $USER | grep docker
+# Verify DOCKER-USER chain rules (if hardened)
+sudo iptables -L DOCKER-USER -n -v
 
-# Container functionality
-docker run --rm hello-world
+# Launch dtop TUI (if installed)
+dtop
 ```
 
-### Tailscale Verification (If Configured)
-```bash
-# Connection status
-tailscale status
+### 5. Mesh VPN (If Installed)
 
-# IP assignment
+```bash
+# Tailscale
+tailscale status
 tailscale ip
 
-# Network connectivity
-ping <tailscale_peer_ip>
-
-# SSH over Tailscale (if enabled)
-tailscale ssh <username>@<tailscale_ip>
+# NetBird
+netbird status
+ip -4 addr show wt0
 ```
 
-### Backup System Verification (If Configured)
+### 6. Backup System (If Configured)
+
 ```bash
-# SSH key verification
 sudo cat /root/.ssh/id_ed25519.pub
-
-# Manual backup test
 sudo /root/run_backup.sh
-
-# Backup log review
 sudo less /var/log/backup_rsync.log
-
-# Cron job verification
 sudo crontab -l | grep run_backup.sh
 ```
 
@@ -899,531 +857,310 @@ sudo crontab -l | grep run_backup.sh
 
 ## Advanced Configuration
 
-### Custom SSH Hardening
+### Exposing Docker Container Ports with `DOCKER-USER` Hardening
 
-#### Additional Security Measures
-```bash
-# Advanced SSH configuration options
-Protocol 2
+When Docker UFW hardening (`DU_DOCKER_UFW_HARDEN="true"`) is enabled, published container ports are blocked externally by default.
+
+- **Best Practice (Internal Services Behind a Reverse Proxy):** Bind directly to localhost:
+
+  ```bash
+  docker run -p 127.0.0.1:8080:8080 my-app
+  ```
+
+- **Publicly Exposed Container Ports:** Allow routed traffic using the **internal container destination port** (for example, if you map `-p 80:8080`, the container destination port is `8080`):
+
+  ```bash
+  sudo ufw route allow proto tcp from any to any port 8080 comment 'My Container App'
+  ```
+
+### Additional OpenSSH Hardening & Key Options
+
+If you want extra directives beyond `/etc/ssh/sshd_config.d/10-hardening.conf`, place them in a separate drop-in (e.g., `/etc/ssh/sshd_config.d/20-custom.conf`) and test with `sudo sshd -t` before restarting:
+
+```sshconfig
+# Modern OpenSSH optional directives (/etc/ssh/sshd_config.d/20-custom.conf)
 Compression no
-TCPKeepAlive no
 UseDNS no
 GSSAPIAuthentication no
 KerberosAuthentication no
 StrictModes yes
 IgnoreRhosts yes
-RhostsRSAAuthentication no
 HostbasedAuthentication no
-PermitEmptyPasswords no
+AllowAgentForwarding no
 ```
 
-#### Multi-Key Authentication
-```bash
-# Supporting multiple SSH keys
-cat additional_key.pub >> ~/.ssh/authorized_keys
+Restricting an individual SSH key in `~/.ssh/authorized_keys` (supported by `du_setup.sh`'s key validator):
 
-# Key-specific restrictions
-from="192.168.1.0/24",command="/usr/bin/rsync" ssh-rsa AAAAB3...
+```text
+from="192.168.1.0/24",restrict,command="/usr/bin/rsync --server ..." ssh-ed25519 AAAAC3Nza... backup-key
 ```
 
-### Advanced Firewall Configuration
+### Managing Fail2Ban `ignoreip` & Optional `ufw-probes`
 
-#### Application-Specific Rules
+To whitelist additional admin or VPN IPs later:
+
 ```bash
-# Web server with rate limiting
-sudo ufw limit 80/tcp
-sudo ufw limit 443/tcp
+sudo nano /etc/fail2ban/jail.local
+# Update under [DEFAULT]:
+# ignoreip = 127.0.0.1/8 ::1 100.64.0.0/10 YOUR_STATIC_IP
 
-# Database access restrictions
-sudo ufw allow from 192.168.1.0/24 to any port 3306
-
-# Logging configuration
-sudo ufw logging on
+sudo systemctl restart fail2ban
+sudo fail2ban-client status sshd
 ```
 
-#### IPv6 Configuration
+If you want to enable `ufw-probes` after whitelisting your admin/VPN IPs, change `enabled = false` to `enabled = true` under `[ufw-probes]` in `/etc/fail2ban/jail.local` and restart Fail2Ban.
+
+### Managing CrowdSec Collections & Custom Acquisitions
+
 ```bash
-# Enable IPv6 support
-sudo ufw --force enable
-echo "IPV6=yes" >> /etc/default/ufw
-sudo ufw reload
+# Update hub and install additional service parsers/scenarios
+sudo cscli hub update
+sudo cscli collections install crowdsecurity/nginx crowdsecurity/http-cve
+sudo systemctl reload crowdsec
+
+# Check active alerts and decisions
+sudo cscli alerts list
+sudo cscli decisions list
 ```
 
-### Custom Backup Configurations
+### Customizing Backup Schedule & Rsync Options
 
-#### Advanced Rsync Options
+- **Change backup schedule:** Update root's crontab directly (the schedule is managed in crontab, not inside `/root/run_backup.sh`):
+
+  ```bash
+  sudo crontab -e
+  ```
+
+- **Add exclusions:** Edit `/root/rsync_exclude.txt`.
+- **Add bandwidth limits:** Edit the `rsync` line in `/root/run_backup.sh` (e.g., add `--bwlimit=5000` for ~5 MB/s).
+
+### Tailscale Exit Node & Custom Servers
+
 ```bash
-# Bandwidth limiting
-rsync -avz --bwlimit=1000 --exclude-from="$EXCLUDE_FILE" \
-  -e "ssh -p $SSH_PORT" $BACKUP_DIRS "${REMOTE_DEST}:${REMOTE_PATH}"
-
-# Compression and progress
-rsync -avzP --exclude-from="$EXCLUDE_FILE" \
-  -e "ssh -p $SSH_PORT" $BACKUP_DIRS "${REMOTE_DEST}:${REMOTE_PATH}"
-```
-
-#### Notification Customization
-```bash
-# Custom Discord webhook formatting
-send_discord_notification() {
-    local status="$1"
-    local message="$2"
-    local color=$([ "$status" == "SUCCESS" ] && echo "3066993" || echo "15158332")
-    
-    curl -H "Content-Type: application/json" \
-         -d "{\"embeds\":[{\"title\":\"Backup $status\",\"description\":\"$message\",\"color\":$color}]}" \
-         "$DISCORD_WEBHOOK"
-}
-```
-
-### Tailscale Advanced Configuration
-
-#### Custom ACLs and Tags
-```bash
-# Connect with tags
-sudo tailscale up --auth-key=$AUTH_KEY --advertise-tags=tag:server,tag:production
-
-# Custom login server
-sudo tailscale up --login-server=https://headscale.example.com --auth-key=$AUTH_KEY
-```
-
-#### Exit Node Configuration
-```bash
-# Enable IP forwarding for exit node
-echo 'net.ipv4.ip_forward = 1' >> /etc/sysctl.d/99-tailscale.conf
-echo 'net.ipv6.conf.all.forwarding = 1' >> /etc/sysctl.d/99-tailscale.conf
+# Enable IP forwarding for exit node usage
+cat <<'EOF' | sudo tee /etc/sysctl.d/99-tailscale.conf
+net.ipv4.ip_forward = 1
+net.ipv6.conf.all.forwarding = 1
+EOF
 sudo sysctl -p /etc/sysctl.d/99-tailscale.conf
 
-# Advertise as exit node
-sudo tailscale up --advertise-exit-node
+# Apply options idempotently on a connected node
+sudo tailscale set --advertise-exit-node
 ```
 
 ---
 
 ## Troubleshooting Guide
 
-### SSH Access Issues
+### SSH or 2FA Lockout Recovery
 
-#### Complete SSH Lockout
-**Symptoms**: Cannot connect via SSH on any port
+If you lose SSH access, open your provider's out-of-band console and run:
 
-**Resolution**:
-1. **Console Access**: Use cloud provider's web console
-2. **Service Restart**: 
-   ```bash
-   sudo systemctl restart ssh
-   sudo systemctl status ssh
-   ```
-3. **Configuration Restore**:
-   ```bash
-   sudo rm /etc/ssh/sshd_config.d/99-hardening.conf
-   LATEST_BACKUP=$(ls -td /root/setup_harden_backup_* | head -1)
-   sudo cp "$LATEST_BACKUP"/sshd_config.backup_* /etc/ssh/sshd_config
-   sudo systemctl restart ssh
-   ```
-
-#### Port Connection Issues
-**Symptoms**: Connection refused on custom SSH port
-
-**Diagnostic Steps**:
 ```bash
-# Check if SSH is listening on correct port
-sudo ss -tuln | grep :2222
+# 1. Remove hardening/2FA drop-ins and systemd port overrides
+sudo rm -f /etc/ssh/sshd_config.d/10-hardening.conf /etc/ssh/sshd_config.d/95-2fa-*.conf
+sudo rm -rf /etc/systemd/system/ssh.socket.d /etc/systemd/system/ssh.service.d /etc/systemd/system/sshd.service.d
+sudo systemctl daemon-reload
 
-# Verify UFW rules
-sudo ufw status numbered
+# 2. Restore original sshd_config (and PAM if 2FA was enabled)
+LATEST_BACKUP=$(ls -td /root/setup_harden_backup_* | head -1)
+sudo cp "$(ls -t "$LATEST_BACKUP"/sshd_config.backup_* | head -1)" /etc/ssh/sshd_config
+ls "$LATEST_BACKUP"/pam_sshd.backup_* >/dev/null 2>&1 && \
+  sudo cp "$(ls -t "$LATEST_BACKUP"/pam_sshd.backup_* | head -1)" /etc/pam.d/sshd
 
-# Check cloud provider firewall
-# (Provider-specific - check dashboard)
+# 3. Validate config, allow restored port(s) in UFW, and restart SSH
+sudo /usr/sbin/sshd -t
+sudo /usr/sbin/sshd -T | awk 'tolower($1) == "port" { print $2 }' | while read -r port; do
+    sudo ufw allow "$port/tcp"
+done
+sudo systemctl restart ssh.socket 2>/dev/null || true
+sudo systemctl restart ssh 2>/dev/null || sudo systemctl restart sshd
 ```
 
-**Resolution**:
-```bash
-# Add UFW rule if missing
-sudo ufw allow 2222/tcp
+### `--quiet` Mode Aborts Before Installing Anything
 
-# Restart SSH service
-sudo systemctl restart ssh
+This is intentional pre-flight lockout protection (`validate_quiet_mode_config`). Common causes:
+
+- **`DU_SSH_PUBLIC_KEY` still contains placeholder text** or is malformed — replace it with a real `ssh-ed25519`, `ecdsa-*`, or `ssh-rsa` public key.
+- **`DU_USERNAME` is `root` or has a non-login shell** (`nologin`/`false`) — pick a standard login-capable username.
+- **`DU_SSH_PORT` is `< 1024` and not the currently active SSH port** — use `1024–65535` (e.g., `2222`) or your active port.
+- **Unsupported variable in `--config`** — every non-comment line in `--config` must define a `DU_*` variable.
+
+### Published Docker Port Is Unreachable Externally
+
+If `DOCKER-USER` UFW hardening is enabled, Docker's `-p` flag no longer bypasses UFW:
+
+1. Check the container's **internal** port (`docker ps` shows `0.0.0.0:80->8080/tcp` → internal port is `8080`).
+2. Add a UFW route rule for that internal port:
+
+   ```bash
+   sudo ufw route allow proto tcp from any to any port 8080
+   ```
+
+3. Also verify your cloud provider's external network firewall allows the host port (`80/tcp`).
+
+### Fail2Ban or CrowdSec Issues
+
+```bash
+# Fail2Ban: verify systemd journal backend and nftables table
+sudo fail2ban-client status sshd
+sudo journalctl -u fail2ban -n 50 --no-pager
+sudo nft list table inet f2b-table
+
+# CrowdSec: verify agent and firewall bouncer
+sudo systemctl status crowdsec crowdsec-firewall-bouncer
+sudo cscli bouncers list
+sudo journalctl -u crowdsec -n 50 --no-pager
 ```
+
+### Secure DNS / Locked `/etc/resolv.conf`
+
+Some VPS providers set `/etc/resolv.conf` immutable or manage it via host mounts. Check its state:
+
+```bash
+ls -la /etc/resolv.conf
+lsattr /etc/resolv.conf 2>/dev/null || true
+resolvectl status
+```
+
+If `/etc/resolv.conf` is not symlinked to `/run/systemd/resolve/stub-resolv.conf`, unlock it (`sudo chattr -i /etc/resolv.conf`) or configure DNS at the VPS provider control panel.
 
 ### Backup System Issues
 
-#### SSH Key Authentication Failure
-**Symptoms**: Backup fails with "Permission denied (publickey)"
-
-**Diagnostic Steps**:
 ```bash
-# Test SSH connection manually
-sudo ssh -p 23 -i /root/.ssh/id_ed25519 user@backup-server.com
+# Verify key permissions & remote connectivity
+sudo ls -la /root/.ssh/id_ed25519*
+sudo ssh -p <backup_port> -i /root/.ssh/id_ed25519 <user>@<host> true
 
-# Check key permissions
-ls -la /root/.ssh/id_ed25519*
+# For Hetzner Storage Box, ensure ~/.ssh exists remotely:
+sudo ssh -p 23 <user>@<host> "mkdir -p ~/.ssh && chmod 700 ~/.ssh"
 
-# Verify remote authorized_keys
-ssh -p 23 user@backup-server.com "cat ~/.ssh/authorized_keys"
-```
-
-**Resolution**:
-```bash
-# Fix key permissions
-sudo chmod 600 /root/.ssh/id_ed25519
-sudo chmod 644 /root/.ssh/id_ed25519.pub
-
-# Re-copy public key
-sudo ssh-copy-id -p 23 -i /root/.ssh/id_ed25519.pub user@backup-server.com
-```
-
-#### Backup Script Execution Issues
-**Symptoms**: Cron job not running or failing
-
-**Diagnostic Steps**:
-```bash
-# Check cron service
-sudo systemctl status cron
-
-# Verify crontab entry
-sudo crontab -l
-
-# Check backup script permissions
-ls -la /root/run_backup.sh
-
-# Review backup logs
-sudo tail -f /var/log/backup_rsync.log
-```
-
-**Resolution**:
-```bash
-# Fix script permissions
-sudo chmod +x /root/run_backup.sh
-
-# Test manual execution
+# Run manually and inspect logs
 sudo /root/run_backup.sh
-
-# Verify cron environment
-sudo crontab -e
-# Add: PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+sudo tail -n 50 /var/log/backup_rsync.log
 ```
 
-### Tailscale Connection Issues
+### Tailscale & NetBird Issues
 
-#### Service Not Starting
-**Symptoms**: `tailscaled` service fails to start
-
-**Diagnostic Steps**:
 ```bash
-# Check service status
+# Tailscale
 sudo systemctl status tailscaled
-
-# Review service logs
-sudo journalctl -u tailscaled -f
-
-# Verify installation
-which tailscale
-tailscale version
-```
-
-**Resolution**:
-```bash
-# Reinstall Tailscale
-curl -fsSL https://tailscale.com/install.sh | sh
-
-# Start and enable service
-sudo systemctl enable --now tailscaled
-
-# Re-authenticate
-sudo tailscale up --auth-key=$YOUR_AUTH_KEY
-```
-
-#### Network Connectivity Issues
-**Symptoms**: Tailscale installed but no connectivity
-
-**Diagnostic Steps**:
-```bash
-# Check Tailscale status
+sudo journalctl -u tailscaled -n 50 --no-pager
 tailscale status
-
-# Verify IP assignment
-tailscale ip
-
-# Test connectivity
-ping 100.64.0.1  # Replace with actual Tailscale IP
-
-# Check firewall rules
 sudo ufw status | grep 41641
+
+# NetBird
+sudo systemctl status netbird
+sudo journalctl -u netbird -n 50 --no-pager
+netbird status
 ```
 
-**Resolution**:
+### Docker Permission or Daemon Issues
+
 ```bash
-# Allow Tailscale through firewall
-sudo ufw allow 41641/udp
-
-# Restart Tailscale
-sudo tailscale down
-sudo tailscale up --auth-key=$YOUR_AUTH_KEY
-```
-
-### Fail2Ban Issues
-
-#### Service Not Blocking IPs
-**Symptoms**: Fail2Ban running but not blocking attackers
-
-**Diagnostic Steps**:
-```bash
-# Check jail status
-sudo fail2ban-client status
-sudo fail2ban-client status sshd
-
-# Review fail2ban logs
-sudo tail -f /var/log/fail2ban.log
-
-# Check jail configuration
-sudo fail2ban-client get sshd logpath
-```
-
-**Resolution**:
-```bash
-# Restart Fail2Ban
-sudo systemctl restart fail2ban
-
-# Test jail configuration
-sudo fail2ban-client reload
-
-# Verify log file exists
-sudo touch /var/log/auth.log
-sudo systemctl restart fail2ban
-```
-
-### Docker Issues
-
-#### Permission Denied Errors
-**Symptoms**: User cannot run Docker commands without sudo
-
-**Resolution**:
-```bash
-# Add user to docker group
-sudo usermod -aG docker $USER
-
-# Apply group membership (logout/login required)
+# Ensure user is in docker group (re-login required after adding)
+sudo usermod -aG docker "$USER"
 newgrp docker
+groups "$USER"
 
-# Verify group membership
-groups $USER
-```
-
-#### Docker Daemon Issues
-**Symptoms**: Docker daemon not running
-
-**Diagnostic Steps**:
-```bash
-# Check daemon status
+# Inspect daemon status and JSON config validity
+sudo jq . /etc/docker/daemon.json
 sudo systemctl status docker
-
-# Review daemon logs
-sudo journalctl -u docker -f
-```
-
-**Resolution**:
-```bash
-# Start Docker daemon
-sudo systemctl start docker
-sudo systemctl enable docker
-
-# Fix common issues
-sudo chmod 666 /var/run/docker.sock  # Temporary fix
-# Or restart Docker service (preferred)
-sudo systemctl restart docker
+sudo journalctl -u docker -n 50 --no-pager
 ```
 
 ---
 
 ## Best Practices
 
-### Pre-Installation Best Practices
+### Pre-Installation
 
-#### Environment Preparation
-1. **Fresh Installation**: Always start with a clean OS installation
-2. **Backup Strategy**: Ensure you have console/out-of-band access
-3. **Network Planning**: Document intended firewall rules and ports
-4. **Key Management**: Prepare SSH key pairs before execution
+1. **Start Clean**: Run on a fresh Debian or Ubuntu image whenever possible.
+2. **Keep Console Access Ready**: Verify out-of-band console access in your VPS dashboard before changing SSH settings.
+3. **Prepare SSH Keys Ahead of Time**: Use your own Ed25519 key pair rather than relying on server-generated keys.
+4. **Check Provider Edge Firewalls**: Ensure your cloud firewall permits your custom SSH port (and UDP `41641` if using Tailscale).
 
-#### Testing Protocol
-1. **Staging Environment**: Test script in non-production environment
-2. **Provider Compatibility**: Verify with your specific cloud provider
-3. **Custom Configurations**: Document any custom requirements
+### Post-Installation
 
-### During Installation Best Practices
+1. **Save & Shred Auto-Generated Passwords**: If `~/.du_initial_sudo_password` was created, save it to your password manager (or change it with `passwd`) and run `shred -u ~/.du_initial_sudo_password`.
+2. **Review External `NOPASSWD` Sudoers**: If the summary report flags a pre-existing cloud-init `NOPASSWD` file in `/etc/sudoers.d/`, review or remove it if you want `sudo` to require a password.
+3. **Reboot Cleanly**: Reboot to apply kernel updates, `sysctl` settings, and service transitions cleanly.
+4. **Remove Deferred Default Users**: If provider cleanup skipped removing your active `SUDO_USER` (e.g., `ubuntu` or `debian`), log back in as your new admin user after reboot and run `sudo -E ./du_setup.sh --cleanup-only`.
 
-#### SSH Security
-- **Separate Terminal**: Always test SSH in a separate terminal session
-- **Key Verification**: Verify SSH key fingerprints before proceeding
-- **Port Documentation**: Record custom SSH port in secure location
+### Ongoing Maintenance
 
-#### Configuration Choices
-- **Strong Passwords**: Use complex passwords for user accounts
-- **Port Selection**: Choose non-standard ports not commonly scanned
-- **Service Selection**: Only enable services you actually need
-
-### Post-Installation Best Practices
-
-#### Immediate Actions
-1. **Reboot System**: Always reboot after script completion
-2. **Verify Access**: Confirm SSH access before closing console sessions
-3. **Service Validation**: Check all enabled services are running properly
-
-#### Ongoing Maintenance
-1. **Regular Updates**: Monitor automatic updates and supplement as needed
-2. **Log Review**: Regularly review security logs and fail2ban reports
-3. **Backup Testing**: Periodically test backup restoration procedures
-4. **Security Audits**: Run periodic security scans and assessments
-
-#### Security Monitoring
 ```bash
-# Daily monitoring commands
-sudo fail2ban-client status
+# Routine health check
 sudo ufw status
-sudo systemctl status ssh fail2ban chrony
+sudo systemctl status ssh chrony
+sudo fail2ban-client status 2>/dev/null || sudo cscli metrics 2>/dev/null
 
-# Weekly audit checks
+# Periodic security audits
 sudo lynis audit system --quick
-sudo debsecan --suite $(lsb_release -cs)  # Debian only
+# Debian only:
+sudo debsecan --suite "$(. /etc/os-release && echo "$VERSION_CODENAME")"
 ```
-
-### Long-term Maintenance
-
-#### Update Management
-- **Security Patches**: Verify unattended-upgrades is working
-- **Manual Updates**: Regularly check for non-security updates
-- **Reboot Schedule**: Plan regular maintenance windows for kernel updates
-
-#### Configuration Management
-- **Change Documentation**: Document all manual configuration changes
-- **Backup Verification**: Regularly test backup restoration
-- **Access Review**: Periodically review SSH keys and user accounts
-
-#### Monitoring & Alerting
-- **Log Aggregation**: Consider centralized logging solutions
-- **Alert Configuration**: Set up monitoring for critical services
-- **Performance Tracking**: Monitor resource usage and optimize as needed
 
 ---
 
 ## FAQ
 
-### General Questions
+**Is this script safe to run on production servers?**  
+Yes—it is designed for production baselines with pre-change backups, `sshd -T -C` verification, automatic SSH/2FA rollback, and strict pre-flight checks. Always test your `du_setup.env` on a staging VM first.
 
-**Is this script safe to run on production servers?**
+**Why did `--quiet` fail when I didn't pass `--config`?**  
+`--quiet` requires `DU_USERNAME` and a valid `DU_SSH_PUBLIC_KEY` (unless the existing user already has valid `authorized_keys`) via `--config <file>` or exported `DU_*` environment variables. This guarantees unattended runs cannot lock you out of SSH.
 
-The script is designed for production use with extensive safety measures including configuration backups, rollback mechanisms, and comprehensive testing. However, always test in a staging environment first.
+**Can I run the script multiple times?**  
+Yes. The script is idempotent—it checks for existing users, keys, UFW rules, `sysctl` files, Fail2Ban configs, Docker `daemon.json`, `DOCKER-USER` blocks, and Tailscale connections before making changes.
 
-**Can I run the script multiple times?**
+**Should I choose Fail2Ban or CrowdSec?**  
+Choose **Fail2Ban** for a lightweight, self-contained setup using native `nftables` drops with minimal RAM overhead. Choose **CrowdSec** if you want collaborative IP threat intelligence, richer application parsers (Nginx/HTTP-CVE), or central console visibility.
 
-The script is idempotent. It detects existing configurations and skips already completed steps, making it safe to re-run.
+**Can I use both Tailscale and NetBird?**  
+Yes—both interactive mode and `DU_VPN="both"` support installing and configuring Tailscale and NetBird together.
 
-**What happens if something goes wrong during execution?**
+**Will enabling SSH 2FA lock out key-only users who don't have a Unix password?**  
+No. `configure_2fa()` comments out `@include common-auth` in `/etc/pam.d/sshd` and enforces `AuthenticationMethods publickey,keyboard-interactive`, so login requires strictly your SSH key plus your TOTP code.
 
-The script includes automatic rollback mechanisms, especially for SSH configuration. All original configurations are backed up and can be restored manually if needed.
+**Why doesn't the script break on minimal Debian servers when I use `su`?**  
+`du_setup.sh` runs `ensure_system_path()` at startup to ensure `/usr/local/sbin`, `/usr/sbin`, and `/sbin` are always in `PATH` (preventing `usermod: command not found` and similar errors) and installs missing core packages (`passwd`, `adduser`, `iproute2`, `procps`, `ca-certificates`) automatically.
 
-### Installation & Compatibility
-
-**Which cloud providers are supported?**
-
-The script has been tested on DigitalOcean, Oracle Cloud, Hetzner, OVH Cloud, and Netcup. It should work on any provider offering standard Debian/Ubuntu images.
-
-**Can I use this on existing servers?**
-
-The script is designed for fresh installations. Running on existing servers may conflict with current configurations. Use with extreme caution and extensive testing.
-
-**Does the script work with ARM processors?**
-
-The script primarily targets x86_64 architecture. ARM compatibility depends on package availability and hasn't been extensively tested.
-
-### SSH & Security
-
-**I'm locked out of SSH. What should I do?**
-
-Use your cloud provider's console access to restore the original SSH configuration from the backup directory `/root/setup_harden_backup_*`.
-
-**Can I change the SSH port after running the script?**
-
-Yes, but you'll need to update both the SSH configuration and UFW firewall rules manually.
-
-**How secure is the generated SSH key?**
-
-The script generates Ed25519 keys with strong entropy. However, you should ideally provide your own pre-generated keys.
-
-### Features & Configuration
-
-**Can I skip certain features during installation?**
-
-Most features are optional and presented with confirmation prompts. Essential security features are mandatory.
-
-**How do I modify the backup schedule?**
-
-Edit the cron schedule in `/root/run_backup.sh` and update the crontab with `sudo crontab -e`.
-
-**Can I use custom Docker configurations?**
-
-The script installs Docker with standard configurations. You can customize `/etc/docker/daemon.json` after installation.
-
-### Troubleshooting
-
-**Why is Fail2Ban not blocking attacks?**
-
-Check that the log files exist and Fail2Ban is monitoring the correct SSH port. Review `/var/log/fail2ban.log` for details.
-
-**My backups are failing. How do I troubleshoot?**
-
-Verify SSH key authentication, check network connectivity, and review `/var/log/backup_rsync.log`. Ensure the remote server allows the backup user.
-
-**Tailscale won't connect. What should I check?**
-
-Verify your auth key is valid, check that UDP port 41641 is allowed through firewalls, and ensure the Tailscale service is running.
-
-### Advanced Usage
-
-**Can I integrate this with configuration management tools?**
-
-The script supports `--quiet` mode for automation. You can also extract individual functions for use in Ansible, Puppet, or similar tools.
-
-**How do I customize the kernel hardening parameters?**
-
-Modify `/etc/sysctl.d/99-du-hardening.conf` after installation and reload with `sudo sysctl -p`.
-
-**Can I add custom Fail2Ban jails?**
-
-Add custom jail configurations to `/etc/fail2ban/jail.local` and restart the service.
+**How do I modify the automated backup schedule?**  
+Run `sudo crontab -e` and adjust the cron line pointing to `/root/run_backup.sh`.
 
 ---
 
 ## Additional Resources
 
-### Documentation Links
+### Project Links
+
 - **GitHub Repository**: [https://github.com/buildplan/du_setup](https://github.com/buildplan/du_setup)
+- **Example Automation Config**: [`du_setup.env.example`](https://github.com/buildplan/du_setup/blob/main/du_setup.env.example)
 - **Issue Tracker**: [https://github.com/buildplan/du_setup/issues](https://github.com/buildplan/du_setup/issues)
 
 ### External References
-- **Ubuntu Server Documentation**: [https://ubuntu.com/server/docs](https://ubuntu.com/server/docs)
+
 - **Debian Administrator's Handbook**: [https://debian-handbook.info/](https://debian-handbook.info/)
+- **Ubuntu Server Documentation**: [https://ubuntu.com/server/docs](https://ubuntu.com/server/docs)
 - **SSH Hardening Guide**: [https://www.sshaudit.com/hardening_guides.html](https://www.sshaudit.com/hardening_guides.html)
 - **UFW Documentation**: [https://help.ubuntu.com/community/UFW](https://help.ubuntu.com/community/UFW)
-- **Fail2Ban Manual**: [https://www.fail2ban.org/wiki/index.php/Main_Page](https://www.fail2ban.org/wiki/index.php/Main_Page)
-- **Debian unattended-upgrades**: [https://wiki.debian.org/PeriodicUpdates?action=show&redirect=UnattendedUpgrades](https://wiki.debian.org/PeriodicUpdates?action=show&redirect=UnattendedUpgrades)
-- **`sysctl` Manual (kernel parameters)**: [https://manpages.debian.org/trixie/procps/sysctl.8.en.html](https://manpages.debian.org/trixie/procps/sysctl.8.en.html)
+- **Fail2Ban Documentation**: [https://www.fail2ban.org/wiki/index.php/Main_Page](https://www.fail2ban.org/wiki/index.php/Main_Page)
+- **CrowdSec Documentation**: [https://docs.crowdsec.net/](https://docs.crowdsec.net/)
+- **Debian `unattended-upgrades`**: [https://wiki.debian.org/UnattendedUpgrades](https://wiki.debian.org/UnattendedUpgrades)
+- **`sysctl` Manual**: [https://manpages.debian.org/trixie/procps/sysctl.8.en.html](https://manpages.debian.org/trixie/procps/sysctl.8.en.html)
 - **Docker Documentation**: [https://docs.docker.com/manuals/](https://docs.docker.com/manuals/)
+- **`dtop` (Docker Container TUI)**: [https://github.com/amir20/dtop](https://github.com/amir20/dtop)
 - **Tailscale Documentation**: [https://tailscale.com/kb](https://tailscale.com/kb)
+- **NetBird Documentation**: [https://docs.netbird.io/](https://docs.netbird.io/)
 - **`rsync` Manual**: [https://man.archlinux.org/man/rsync.1](https://man.archlinux.org/man/rsync.1)
 - **`swapon` Manual**: [https://man.archlinux.org/man/swapon.8](https://man.archlinux.org/man/swapon.8)
 - **`debsecan` Manual**: [https://manpages.debian.org/trixie/debsecan/debsecan.1.en.html](https://manpages.debian.org/trixie/debsecan/debsecan.1.en.html)
 - **Lynis Documentation**: [https://cisofy.com/lynis/](https://cisofy.com/lynis/)
 
-### Community & Support
-- **GitHub Discussions**: Use for questions and feature requests
-- **Issue Reporting**: Submit detailed bug reports with logs
-- **Contributions**: Pull requests welcome for improvements
-
 ---
 
-*This documentation is maintained alongside the du_setup script. For the most current version, always refer to the [GitHub](https://github.com/buildplan/du_setup) repository.*
+*This documentation is maintained alongside the `du_setup` script. For the most current release and checksum, always refer to the [GitHub repository](https://github.com/buildplan/du_setup).*
 
 **License**: [MIT License](https://github.com/buildplan/du_setup/blob/main/LICENSE)
 
